@@ -40,9 +40,18 @@ smg drift              # none
 
 **Terminal 3, Site A:**
 
+First change the version in the build configuration. Without this step bitbake rebuilds
+5.2.21 and nothing changes in either graph.
+
 ```bash
 cd ~/yocto && source oe-init-build-env build
-echo 'PREFERRED_VERSION_bash = "5.2.37"' >> conf/local.conf
+echo 'PREFERRED_VERSION_bash = "5.2.37"' >> conf/local.conf    # or add the line in an editor
+bitbake -e bash | grep '^PV='                                  # PV="5.2.37"
+```
+
+Then build:
+
+```bash
 bitbake -c clean bash && bitbake bash
 ```
 

@@ -51,6 +51,59 @@ smg ui                  # open the graph viewer
 Step-by-step instructions for a two-site setup are in [docs/INSTALL.md](docs/INSTALL.md), and a
 demonstration script in [docs/DEMO.md](docs/DEMO.md).
 
+## The experiment: change the bash version and watch both graphs
+
+This needs both sites installed ([docs/INSTALL.md](docs/INSTALL.md)), including the demo layer
+of step A4, which offers bash 5.2.37 beside 5.2.21. Do the steps in this order. Step 2 is the
+experiment's input: without it, bitbake rebuilds the same version and nothing changes in
+either graph.
+
+**1. Open the observers.** On each site, in its own terminal:
+
+```bash
+smg changes -f          # leave running
+```
+
+Check the starting state on the laptop: `smg federate status` must say `fresh` (if it says
+`unavailable`, see [Troubleshooting](docs/INSTALL.md#troubleshooting)), and `smg show bash`
+shows 5.2.21.
+
+**2. Change the version in the build configuration.** On the build server, edit
+`conf/local.conf` in the Yocto build directory and add this line at the end:
+
+```
+PREFERRED_VERSION_bash = "5.2.37"
+```
+
+Confirm bitbake has picked it up before building:
+
+```bash
+cd ~/yocto && source oe-init-build-env build
+grep PREFERRED_VERSION_bash conf/local.conf     # the line you added
+bitbake -e bash | grep '^PV='                   # PV="5.2.37"
+```
+
+**3. Build.**
+
+```bash
+bitbake -c clean bash && bitbake bash
+```
+
+**4. Observe.**
+
+| Where | What appears |
+|---|---|
+| Build server, `smg changes -f` | `uthp/build  bash 5.2.21 -> 5.2.37` |
+| Build server, `smg drift` | bash built at 5.2.37, deployed at 5.2.21 |
+| Laptop, `smg changes -f`, within 30 seconds | `peer/build-server/bash  bash 5.2.21 -> 5.2.37` |
+| Laptop, `smg ui` | the project's dependency edge now ends at bash 5.2.37 |
+
+**5. Put it back.** Delete the line from `conf/local.conf`, then repeat step 3. Both logs show
+`bash 5.2.37 -> 5.2.21` and the drift disappears.
+
+[docs/DEMO.md](docs/DEMO.md) has the longer script, including a local change on the laptop and
+the access-control checks.
+
 ## How it works
 
 ```
