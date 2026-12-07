@@ -191,3 +191,20 @@ def test_manifest_operating_environment(tmp_path):
     for source, o in ManifestCollector({"manifest": str(project / "sbom-manifest.yaml")}, "site").collect().items():
         store.replace(source, o)
     assert store.drift() == [{"collector": "p", "component": "tool", "build": "1.1.0", "operating": "1.0.0"}]
+
+
+def test_environment_that_disappears_leaves_the_graph(tmp_path):
+    project = tmp_path / "p"
+    project.mkdir()
+    (project / "VERSION").write_text("1.0.0")
+    (project / "installed-version").write_text("1.0.0")
+    (project / "sbom-manifest.yaml").write_text(
+        "component: {name: tool, version_file: VERSION}\ninstalled: {version_file: installed-version}\n")
+    cfg, _ = site(tmp_path, "solo", [{"type": "manifest", "manifest": str(project / "sbom-manifest.yaml")}])
+    daemon = Daemon(cfg)
+    daemon.tick()
+    assert sorted(daemon.store.indexes) == ["p/build", "p/operating"]
+    (project / "installed-version").unlink()               # "make uninstall"
+    daemon.tick(); daemon.tick()
+    assert sorted(daemon.store.indexes) == ["p/build"]
+    assert daemon.store.changes()[-1]["kind"] == "source_removed"

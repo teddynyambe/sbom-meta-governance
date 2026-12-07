@@ -119,6 +119,8 @@ class Store:
         with self.lock:
             if source not in self.indexes:
                 return
+            self._record(source, self.meta[source]["kind"],
+                         [{"kind": "source_removed", "detail": "environment no longer present"}])
             self.dataset.graph(SOURCE[slug(source)]).remove((None, None, None))
             self.indexes.pop(source)
             self.meta.pop(source)

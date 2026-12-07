@@ -46,11 +46,18 @@ class Daemon:
                     self.log(f"{collector.name}: change detected, waiting for it to settle")
                     continue
                 started = time.time()
-                for source, observation in collector.collect().items():
+                observed = collector.collect()
+                for source, observation in observed.items():
                     events = self.store.replace(source, observation)
                     for event in events:
                         self.log(f"change  {source}  {event['text']}")
                     changed |= bool(events)
+                # An environment that no longer exists (image deleted, tool uninstalled) leaves the graph.
+                for source in self.store.sources(("build", "operating")):
+                    if self.store.meta[source]["collector"] == collector.name and source not in observed:
+                        self.store.remove(source)
+                        self.log(f"change  {source}  environment no longer present, removed from the graph")
+                        changed = True
                 self._seen[collector.name] = fingerprint
                 self._pending.pop(collector.name, None)
                 self.log(f"{collector.name}: collected in {time.time() - started:.1f}s")
