@@ -190,5 +190,9 @@ class YoctoCollector:
                        "edges": [{"from": str(image), "to": str(device), "type": "deployed on"}]})
         return out
 
+    def busy(self) -> bool:
+        """True while a bitbake server is running in this build directory."""
+        return (self.build_dir / "bitbake.sock").exists()
+
     def wanted(self):
         return []

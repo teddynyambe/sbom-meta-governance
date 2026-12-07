@@ -9,7 +9,9 @@ The layer keeps 5.2.21 selected. To switch, add one line to `conf/local.conf` an
 
     PREFERRED_VERSION_bash = "5.2.37"
 
-    bitbake bash
+    bitbake -c clean bash && bitbake bash
 
-Remove the line (or set it to "5.2.21") and run `bitbake bash` again to go back.
+Remove the line (or set it to "5.2.21") and run the same two commands to go back. The `clean`
+makes bitbake re-install the package data when both versions have been built before; it keeps
+the shared-state cache, so this takes seconds.
 To remove the layer: `bitbake-layers remove-layer meta-sbom-demo`.

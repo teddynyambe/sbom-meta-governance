@@ -22,6 +22,8 @@ class Daemon:
         self.collectors = [collectors.build(c, cfg["site"], self.federation.resolve) for c in cfg["collectors"]]
         self._seen: dict[str, str] = {}        # collector -> fingerprint already collected
         self._pending: dict[str, str] = {}     # collector -> fingerprint waiting to settle
+        self._deferred: dict[str, float] = {}  # collector -> when removals started being held back
+        self._deferral_logged: dict[str, float] = {}
         self.stop = threading.Event()
 
     @staticmethod
@@ -47,6 +49,8 @@ class Daemon:
                     continue
                 started = time.time()
                 observed = collector.collect()
+                if self._defer(collector, observed):
+                    continue
                 for source, observation in observed.items():
                     events = self.store.replace(source, observation)
                     for event in events:
@@ -65,6 +69,26 @@ class Daemon:
                 self.log(f"{collector.name}: collection failed: {err.__class__.__name__}: {err}")
         self.federation.implicit = wanted
         return changed
+
+    def _defer(self, collector, observed) -> bool:
+        """Hold back an observation that drops components while the build tool is still running.
+
+        Cleaning and rebuilding a recipe removes its packages for a few seconds. Recording that
+        as "removed" and then "added" would be true but misleading, so removals wait until the
+        build tool has finished (at most ten minutes). Additions and version changes never wait.
+        """
+        busy = getattr(collector, "busy", lambda: False)()
+        drops = any(set(self.store.indexes.get(source, {})) - set(obs.index) for source, obs in observed.items())
+        if not (busy and drops):
+            self._deferred.pop(collector.name, None)
+            return False
+        since = self._deferred.setdefault(collector.name, time.time())
+        if time.time() - since > 600:
+            return False
+        if since == self._deferred.get(collector.name) and not self._deferral_logged.get(collector.name) == since:
+            self._deferral_logged[collector.name] = since
+            self.log(f"{collector.name}: components are missing while a build is running; waiting for it to finish")
+        return True
 
     def run(self):
         cfg = self.cfg

@@ -43,8 +43,13 @@ smg drift              # none
 ```bash
 cd ~/yocto && source oe-init-build-env build
 echo 'PREFERRED_VERSION_bash = "5.2.37"' >> conf/local.conf
-bitbake bash
+bitbake -c clean bash && bitbake bash
 ```
+
+The `clean` matters when switching between two versions that have both been built before:
+bitbake keeps completion stamps for each version and would otherwise skip re-installing the
+package data of the one being switched to. With a version that has never been built, plain
+`bitbake bash` is enough. `clean` keeps the shared-state cache, so the rebuild takes seconds.
 
 ## What to observe
 
@@ -90,8 +95,10 @@ smg query 'SELECT ?version WHERE {
 Notes:
 
 - If the build has `cve-check` enabled, `bitbake bash` may keep running for some minutes after
-  the change has appeared, while it refreshes its vulnerability database. The graph does not
-  wait for that.
+  the change has appeared, while it refreshes its vulnerability database (at most once a day).
+  The graph does not wait for that.
+- While bitbake is running, the daemon holds back observations in which packages are missing,
+  so the few seconds between `clean` and the rebuild are not logged as a removal.
 - Rebuilding the image (`bitbake <image>`) updates the operating environment, and the drift
   disappears.
 
@@ -129,8 +136,8 @@ A response whose signature does not verify under the key in Site A's peer file i
 
 ```bash
 sed -i '/PREFERRED_VERSION_bash/d' conf/local.conf
-bitbake bash
+bitbake -c clean bash && bitbake bash
 ```
 
 Both change logs show `bash 5.2.37 -> 5.2.21`, and the drift is gone. Both versions are now in
-bitbake's shared-state cache, so switching again takes seconds.
+bitbake's shared-state cache, so switching again takes well under a minute.

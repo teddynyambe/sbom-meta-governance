@@ -208,3 +208,21 @@ def test_environment_that_disappears_leaves_the_graph(tmp_path):
     daemon.tick(); daemon.tick()
     assert sorted(daemon.store.indexes) == ["p/build"]
     assert daemon.store.changes()[-1]["kind"] == "source_removed"
+
+
+def test_removals_wait_while_the_build_tool_is_running(build, tmp_path):
+    cfg, _ = site(tmp_path, "solo", [{"type": "yocto", "build_dir": str(build), "name": "test"}])
+    daemon = Daemon(cfg)
+    daemon.tick()
+    # "bitbake -c clean bash" while the bitbake server is up: the package data disappears...
+    (build / "bitbake.sock").write_text("")
+    (build / "tmp/pkgdata/qemu/runtime-reverse/bash").unlink()
+    daemon.tick(); daemon.tick(); daemon.tick()
+    assert "bash" in daemon.store.indexes["test/build"]          # ...but is not recorded as removed
+    # ...and comes back at the new version before bitbake exits.
+    write_pkg(build, "bash", "5.2.37", "base-files glibc ncurses-libtinfo")
+    daemon.tick(); daemon.tick()
+    (build / "bitbake.sock").unlink()
+    daemon.tick(); daemon.tick()
+    texts = [e["text"] for e in daemon.store.changes() if e.get("component") == "bash"]
+    assert texts == ["bash 5.2.21 -> 5.2.37", "bash no longer depends on update-alternatives-opkg"]
