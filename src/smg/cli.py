@@ -1,0 +1,370 @@
+"""smg: command line for the SBOM metadata governance daemon."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+from . import __version__, config, pki, service
+
+
+# -- talking to the running daemon ----------------------------------------------------------
+def call(cfg: dict, path: str, body: bytes | None = None, raw: bool = False):
+    request = urllib.request.Request(config.api_url(cfg) + path, data=body, method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            data = response.read()
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode(errors="replace")
+        try:
+            detail = json.loads(detail).get("error", detail)
+        except ValueError:
+            pass
+        raise SystemExit(f"error: {detail}")
+    except (urllib.error.URLError, OSError):
+        raise SystemExit(f"The smg daemon is not running at {config.api_url(cfg)}. Start it with: smg daemon")
+    return data.decode() if raw else json.loads(data)
+
+
+def table(rows: list[list], header: list[str]):
+    rows = [[("" if c is None else str(c)) for c in row] for row in rows]
+    widths = [max(len(header[i]), *(len(r[i]) for r in rows)) if rows else len(header[i]) for i in range(len(header))]
+    print("  ".join(h.ljust(w) for h, w in zip(header, widths)))
+    print("  ".join("-" * w for w in widths))
+    for row in rows:
+        print("  ".join(c.ljust(w) for c, w in zip(row, widths)))
+
+
+def print_event(event: dict):
+    print(f"{event['time']}  #{event['seq']:<5} {event['source']:<28} {event['text']}")
+
+
+# -- commands -------------------------------------------------------------------------------
+def cmd_init(args):
+    path = Path(args.config).expanduser() if args.config else config.DEFAULT_PATH
+    if path.exists() and not args.force:
+        raise SystemExit(f"{path} already exists. Edit it, or pass --force to replace it.")
+    cfg = json.loads(json.dumps(config.DEFAULTS))
+    if args.site:
+        cfg["site"] = args.site
+    if args.state_dir:
+        cfg["state_dir"] = args.state_dir
+    cfg["api"]["port"] = args.api_port
+    cfg["federation"]["listen"]["port"] = args.federation_port
+    names = args.san or []
+    # Without a name peers can dial, this site only makes federated queries; it does not answer them.
+    cfg["federation"]["public_url"] = args.public_url or \
+        (f"https://{names[0]}:{args.federation_port}" if names else "")
+    if args.adapter == "yocto":
+        if not args.build_dir:
+            raise SystemExit("--adapter yocto needs --build-dir (the directory that holds conf/ and tmp*/)")
+        collector = {"type": "yocto", "name": args.name or "yocto", "build_dir": str(Path(args.build_dir).expanduser())}
+        for key in ("machine", "image"):
+            if getattr(args, key):
+                collector[key] = getattr(args, key)
+        cfg["collectors"].append(collector)
+    elif args.adapter == "manifest":
+        if not args.manifest:
+            raise SystemExit("--adapter manifest needs --manifest (path to sbom-manifest.yaml)")
+        collector = {"type": "manifest", "manifest": str(Path(args.manifest).expanduser().resolve())}
+        if args.name:
+            collector["name"] = args.name
+        cfg["collectors"].append(collector)
+    saved = config.save(cfg, path)
+    cfg = config.load(saved)
+    state = config.state_dir(cfg)
+    if pki.has_identity(state) and not args.new_identity:
+        print(f"Kept the existing site identity in {pki.identity_dir(state)}")
+    else:
+        pki.create_identity(state, cfg["site"], names)
+        print(f"Created site identity in {pki.identity_dir(state)} (valid for: localhost, 127.0.0.1"
+              + "".join(f", {n}" for n in names) + ")")
+    print(f"Wrote {saved}")
+    print("Next: smg daemon        (or: smg service install)")
+
+
+def cmd_daemon(args):
+    from .daemon import Daemon
+    Daemon(config.load(args.config)).run()
+
+
+def cmd_status(args):
+    cfg = config.load(args.config)
+    status = call(cfg, "/api/status")
+    print(f"site {status['site']}   smg {status['version']}   running since {status['started']}   "
+          f"last change #{status['seq']}")
+    print()
+    table([[s, v["kind"], v["components"], v["triples"]] for s, v in status["sources"].items()],
+          ["source", "environment", "components", "triples"])
+    print(f"\ndrift between build and operating environments: {status['drift']} component(s)"
+          + ("  (see: smg drift)" if status["drift"] else ""))
+    if status["federation"]:
+        print()
+        table([[f["peer"], f["component"], f.get("status"), f.get("version"), f.get("issued"), f.get("received"),
+                f.get("detail")] for f in status["federation"]],
+              ["peer", "component", "status", "version", "issued", "received", "detail"])
+    print(f"\npeers: {', '.join(status['peers']) or 'none'}   plug-ins: {', '.join(status['plugins']) or 'none'}")
+
+
+def cmd_changes(args):
+    cfg = config.load(args.config)
+    since = 0
+    events = call(cfg, f"/api/changes?since=0&limit={args.limit}")
+    for event in events:
+        print_event(event)
+    since = events[-1]["seq"] if events else call(cfg, "/api/status")["seq"]
+    if not args.follow:
+        return
+    print("-- waiting for changes (Ctrl-C to stop) --", flush=True)
+    try:
+        while True:
+            time.sleep(1)
+            for event in call(cfg, f"/api/changes?since={since}"):
+                print_event(event)
+                sys.stdout.flush()
+                since = event["seq"]
+    except KeyboardInterrupt:
+        print()
+
+
+def cmd_show(args):
+    cfg = config.load(args.config)
+    detail = call(cfg, "/api/component?name=" + urllib.parse.quote(args.component))
+    if not detail["held"]:
+        raise SystemExit(f"No component named '{args.component}' in the graph.")
+    table([[h["kind"], h["version"], h["source"], ", ".join(h["depends_on"]) or "-"] for h in detail["held"]],
+          ["environment", "version", "source", "depends on"])
+    if detail["dependents"]:
+        shown = detail["dependents"][:15]
+        more = len(detail["dependents"]) - len(shown)
+        print(f"\nrequired by: {', '.join(shown)}" + (f" and {more} more" if more > 0 else ""))
+
+
+def cmd_drift(args):
+    drift = call(config.load(args.config), "/api/drift")
+    if not drift:
+        print("No drift: every component has the same version in its build and operating environments.")
+        return
+    table([[d["component"], d["build"], d["operating"], d["collector"]] for d in drift],
+          ["component", "build environment", "operating environment", "collector"])
+
+
+def cmd_query(args):
+    text = Path(args.sparql).read_text() if Path(args.sparql).is_file() else args.sparql
+    result = call(config.load(args.config), "/api/sparql", text.encode())
+    if result["type"] == "SELECT":
+        table(result["rows"], result["columns"])
+        print(f"\n{len(result['rows'])} row(s)")
+    elif result["type"] == "ASK":
+        print(result["boolean"])
+    else:
+        print(result["turtle"])
+
+
+def cmd_export(args):
+    path = "/api/export" + (f"?source={urllib.parse.quote(args.source)}" if args.source else "")
+    text = call(config.load(args.config), path, raw=True)
+    if args.output:
+        Path(args.output).write_text(text)
+        print(f"Wrote {args.output}")
+    else:
+        print(text)
+
+
+def cmd_ui(args):
+    cfg = config.load(args.config)
+    status = call(cfg, "/api/status")
+    if "ui" not in status["plugins"]:
+        raise SystemExit("The graph viewer plug-in is not installed in this environment.\n"
+                         "Install sbom-meta-governance-ui with pip, then restart the daemon.")
+    url = config.api_url(cfg) + "/ui/"
+    print(url)
+    if not args.no_browser:
+        webbrowser.open(url)
+
+
+def cmd_peer(args):
+    cfg = config.load(args.config)
+    state = config.state_dir(cfg)
+    if args.peer_cmd == "export":
+        text = json.dumps(pki.own_peer_file(state, cfg["site"], cfg["federation"]["public_url"]), indent=2)
+        if args.output:
+            Path(args.output).write_text(text + "\n")
+            print(f"Wrote {args.output}. Give this file to the other site; it holds no secrets.")
+        else:
+            print(text)
+    elif args.peer_cmd == "add":
+        record = pki.add_peer(state, json.loads(Path(args.file).read_text()), args.scope or ["sbom"], args.url)
+        print(f"Trusting peer '{record['name']}' at {record.get('url') or '(no URL: it can call us, we cannot call it)'}")
+        print(f"  certificate sha256 {record['fingerprint']}")
+        print(f"  may request: {', '.join(record['scopes'])}")
+    elif args.peer_cmd == "list":
+        peers = pki.load_peers(state)
+        if not peers:
+            print("No peers. Add one with: smg peer add <file>")
+            return
+        table([[p["name"], p.get("url", ""), ", ".join(p["scopes"]), p["fingerprint"][:16]] for p in peers.values()],
+              ["peer", "url", "may request", "certificate"])
+    elif args.peer_cmd == "remove":
+        (pki.peers_dir(state) / f"{args.name}.json").unlink(missing_ok=True)
+        print(f"Removed peer '{args.name}'")
+
+
+def cmd_federate(args):
+    cfg = config.load(args.config)
+    if args.fed_cmd == "pull":
+        state = call(cfg, "/api/federation/pull", json.dumps({"peer": args.peer, "component": args.component}).encode())
+        print(f"{args.component} from {args.peer}: {state['status']}"
+              + (f", version {state['version']}, issued {state['issued']}, received {state['received']}"
+                 if state.get("version") else f" ({state.get('detail', '')})"))
+        if state.get("version"):
+            print("Added to the graph and subscribed: it will be re-queried on the refresh timer.")
+        return
+    if args.fed_cmd == "drop":
+        call(cfg, "/api/federation/drop", json.dumps({"peer": args.peer, "component": args.component}).encode())
+        print(f"Dropped {args.component} from {args.peer}")
+        return
+    if args.fed_cmd == "status":
+        rows = call(cfg, "/api/federation")
+        table([[f["peer"], f["component"], f.get("status"), f.get("version"), f.get("issued"), f.get("received"),
+                f.get("detail")] for f in rows], ["peer", "component", "status", "version", "issued", "received", "detail"])
+        return
+
+    # hello / sbom / get talk to the peer directly and do not need the local daemon.
+    from .federation import Federation
+    fed = Federation(cfg, store=None, log=lambda m: None)
+    if args.fed_cmd == "hello":
+        result = fed.get(args.peer, "/federation/v1/hello", signed=False)
+    elif args.fed_cmd == "get":
+        result = fed.get(args.peer, args.path, signed=not args.unsigned)
+    else:
+        result = fed.fetch_sbom(args.peer, args.component, args.env)
+    if result.status in ("unavailable", "untrusted", "unknown_peer"):
+        raise SystemExit(f"{args.peer}: {result.status}: {result.detail}")
+    print(f"{args.peer}: HTTP {result.http}", file=sys.stderr)
+    if result.status == "rejected":
+        raise SystemExit(f"REJECTED: {result.detail}")
+    if not result.ok:
+        raise SystemExit(f"{result.status}: {result.detail}")
+    if args.fed_cmd != "hello" and not getattr(args, "unsigned", False):
+        print("signature verifies under the key pinned for this peer: ACCEPTED", file=sys.stderr)
+    text = json.dumps(result.doc, indent=2)
+    output = getattr(args, "output", None)
+    if output:
+        Path(output).write_text(text + "\n")
+        print(f"Wrote {output}", file=sys.stderr)
+    else:
+        print(text)
+
+
+def cmd_service(args):
+    if args.service_cmd == "install":
+        cfg = config.load(args.config)
+        print(service.install(cfg["path"], cfg["state_dir"]))
+    else:
+        print(service.uninstall())
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="smg", description="SBOM metadata governance")
+    parser.add_argument("--config", help=f"configuration file (default {config.DEFAULT_PATH})")
+    parser.add_argument("--version", action="version", version=f"smg {__version__}")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("init", help="configure this site and create its identity")
+    p.add_argument("--site", help="name other sites will know this one by")
+    p.add_argument("--adapter", choices=["yocto", "manifest"], help="kind of build environment to watch")
+    p.add_argument("--build-dir", help="yocto: the build directory")
+    p.add_argument("--machine", help="yocto: MACHINE (found automatically if there is only one)")
+    p.add_argument("--image", help="yocto: image name, e.g. core-image-minimal")
+    p.add_argument("--manifest", help="manifest: path to sbom-manifest.yaml")
+    p.add_argument("--name", help="name for this build environment")
+    p.add_argument("--san", action="append", help="host name or IP peers use to reach this site (repeatable)")
+    p.add_argument("--public-url", help="URL peers use to reach this site's federation listener")
+    p.add_argument("--api-port", type=int, default=8750)
+    p.add_argument("--federation-port", type=int, default=8453)
+    p.add_argument("--state-dir")
+    p.add_argument("--force", action="store_true", help="replace an existing configuration")
+    p.add_argument("--new-identity", action="store_true", help="replace the site keys (peers must re-add this site)")
+    p.set_defaults(fn=cmd_init)
+
+    sub.add_parser("daemon", help="run the daemon in this terminal").set_defaults(fn=cmd_daemon)
+    sub.add_parser("status", help="what the graph currently holds").set_defaults(fn=cmd_status)
+
+    p = sub.add_parser("changes", help="the change log")
+    p.add_argument("-f", "--follow", action="store_true", help="keep printing changes as they happen")
+    p.add_argument("-n", "--limit", type=int, default=20)
+    p.set_defaults(fn=cmd_changes)
+
+    p = sub.add_parser("show", help="one component across all environments")
+    p.add_argument("component")
+    p.set_defaults(fn=cmd_show)
+
+    sub.add_parser("drift", help="components built at a different version than deployed").set_defaults(fn=cmd_drift)
+
+    p = sub.add_parser("query", help="run SPARQL (text or a file) against the graph")
+    p.add_argument("sparql")
+    p.set_defaults(fn=cmd_query)
+
+    p = sub.add_parser("export", help="the graph as Turtle")
+    p.add_argument("--source")
+    p.add_argument("-o", "--output")
+    p.set_defaults(fn=cmd_export)
+
+    p = sub.add_parser("ui", help="open the graph viewer (needs the UI plug-in)")
+    p.add_argument("--no-browser", action="store_true")
+    p.set_defaults(fn=cmd_ui)
+
+    p = sub.add_parser("peer", help="manage trusted peer sites")
+    ps = p.add_subparsers(dest="peer_cmd", required=True)
+    x = ps.add_parser("export", help="write this site's peer file")
+    x.add_argument("-o", "--output")
+    x = ps.add_parser("add", help="trust another site's peer file")
+    x.add_argument("file")
+    x.add_argument("--scope", action="append", help="what the peer may request: sbom, build-details (default sbom)")
+    x.add_argument("--url", help="override the URL in the peer file (e.g. an SSH tunnel on localhost)")
+    ps.add_parser("list")
+    x = ps.add_parser("remove")
+    x.add_argument("name")
+    p.set_defaults(fn=cmd_peer)
+
+    p = sub.add_parser("federate", help="query a peer site")
+    fs = p.add_subparsers(dest="fed_cmd", required=True)
+    x = fs.add_parser("hello", help="check the mutually authenticated connection")
+    x.add_argument("peer")
+    x = fs.add_parser("sbom", help="fetch and verify a component's SBOM (prints CycloneDX)")
+    x.add_argument("peer")
+    x.add_argument("component")
+    x.add_argument("--env", choices=["build", "operating"], default="build")
+    x.add_argument("-o", "--output")
+    x = fs.add_parser("get", help="GET any federation path on a peer")
+    x.add_argument("peer")
+    x.add_argument("path")
+    x.add_argument("--unsigned", action="store_true")
+    x = fs.add_parser("pull", help="fetch, verify, add to the local graph and keep refreshed")
+    x.add_argument("peer")
+    x.add_argument("component")
+    x = fs.add_parser("drop", help="remove federated evidence from the local graph")
+    x.add_argument("peer")
+    x.add_argument("component")
+    fs.add_parser("status", help="state of every federated subscription")
+    p.set_defaults(fn=cmd_federate)
+
+    p = sub.add_parser("service", help="run the daemon as a background service")
+    ss = p.add_subparsers(dest="service_cmd", required=True)
+    ss.add_parser("install")
+    ss.add_parser("uninstall")
+    p.set_defaults(fn=cmd_service)
+
+    args = parser.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

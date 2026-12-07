@@ -1,0 +1,188 @@
+# Installing on two sites
+
+This guide sets up two sites that share SBOM evidence:
+
+| | Site A: the producer | Site B: the consumer |
+|---|---|---|
+| Example | a Linux build server running a Yocto build | a laptop (macOS or Linux) with a small C project |
+| Watches | the Yocto build and its image | the project's `sbom-manifest.yaml` |
+| Federation | answers queries on port 8453 | asks Site A for the SBOM of `bash` |
+
+Replace `build-server.example.org` with the name or address Site B uses to reach Site A.
+Both sites need Python 3.9 or newer and `git`. Site B needs a C compiler and `make` for the demo
+project.
+
+## Site A: the Yocto build server
+
+### A1. Install
+
+```bash
+git clone https://github.com/teddynyambe/sbom-meta-governance.git ~/sbom-meta-governance
+cd ~/sbom-meta-governance
+make install
+make ui                                  # optional graph viewer
+export PATH=$HOME/sbom-meta-governance/.venv/bin:$PATH    # add this line to ~/.bashrc or ~/.zshrc
+smg --version
+```
+
+### A2. Configure for the build
+
+Point `--build-dir` at the directory that holds `conf/` and `tmp*/`. Give every name or address
+Site B might use to reach this machine with `--san`; the first one becomes the public URL.
+
+```bash
+smg init --site build-server \
+         --adapter yocto --build-dir ~/yocto/build --name uthp \
+         --san build-server.example.org
+```
+
+`--machine` and `--image` are only needed when the build directory holds more than one.
+The command writes `~/.config/smg/config.yaml` and creates the site's keys under
+`~/.local/share/smg/identity`.
+
+### A3. Start the daemon
+
+```bash
+smg service install            # background service (systemd user unit)
+smg status
+```
+
+The first collection of a full Yocto build takes a few seconds. `smg status` then lists two
+sources, `uthp/build` and `uthp/operating`. To keep the service running after you log out, run
+`sudo loginctl enable-linger $USER` once. To run in a terminal instead, use `smg daemon`.
+
+Port 8453 must be reachable from Site B. If a firewall is in the way, see
+[Connecting through an SSH tunnel](#connecting-through-an-ssh-tunnel).
+
+### A4. Add the demo layer (optional, for the version-change demonstration)
+
+```bash
+cd ~/yocto && source oe-init-build-env build
+bitbake-layers add-layer ~/sbom-meta-governance/examples/yocto/meta-sbom-demo
+```
+
+The layer offers bash 5.2.37 next to the 5.2.21 of Yocto scarthgap and keeps 5.2.21 selected,
+so adding it changes nothing yet.
+
+## Site B: the laptop
+
+### B1. Install
+
+```bash
+git clone https://github.com/teddynyambe/sbom-meta-governance.git ~/sbom-meta-governance
+cd ~/sbom-meta-governance
+make install
+make ui
+export PATH=$HOME/sbom-meta-governance/.venv/bin:$PATH    # add this line to ~/.zshrc
+```
+
+### B2. Get and build the demo project
+
+```bash
+git clone https://github.com/teddynyambe/sbom-governance-demo-build.git ~/sbom-governance-demo-build
+cd ~/sbom-governance-demo-build
+make
+```
+
+Its `sbom-manifest.yaml` declares one dependency it does not build itself:
+
+```yaml
+dependencies:
+  - name: bash
+    from: build-server        # must match the --site name chosen in step A2
+```
+
+Edit the `from:` value if you named Site A differently.
+
+### B3. Configure and start
+
+```bash
+smg init --site laptop --adapter manifest --manifest ~/sbom-governance-demo-build/sbom-manifest.yaml
+smg service install            # launchd agent on macOS, systemd user unit on Linux
+smg status
+```
+
+No `--san` is given, so this site only asks questions and opens no listening port.
+`smg status` shows `bash` from `build-server` as `unknown_peer` until the next section is done.
+
+## Make the two sites trust each other
+
+Each site exports a peer file holding its public certificate and public signing key, and the
+other site adds it. The files contain no secrets.
+
+```bash
+# On Site A
+smg peer export -o /tmp/build-server.peer.json
+
+# On Site B
+smg peer export -o /tmp/laptop.peer.json
+scp build-server.example.org:/tmp/build-server.peer.json /tmp/
+scp /tmp/laptop.peer.json build-server.example.org:/tmp/
+smg peer add /tmp/build-server.peer.json
+
+# On Site A: allow the laptop to request SBOMs, and nothing else
+smg peer add /tmp/laptop.peer.json --scope sbom
+```
+
+Compare the `certificate sha256` line printed by `smg peer add` with the other site's own value
+if the files travelled over a channel you do not trust.
+
+## Check it
+
+On Site B:
+
+```bash
+smg federate hello build-server       # mutually authenticated TLS 1.3 connection
+smg federate sbom build-server bash   # signed CycloneDX SBOM, verified before it is printed
+smg status                            # bash from build-server: fresh
+smg show bash
+smg ui                                # the local project joined to the federated SBOM
+```
+
+Within one refresh interval (30 seconds) the daemon has fetched bash's SBOM by itself, because
+the project's manifest asks for it. The graph now holds `uthp-hello -> bash -> ...` with bash
+and its dependencies marked as received from `build-server`.
+
+To see the graph of Site A from the laptop, forward its local API and open the viewer:
+
+```bash
+ssh -L 8760:localhost:8750 build-server.example.org
+# then browse to http://localhost:8760/ui/
+```
+
+Continue with [DEMO.md](DEMO.md).
+
+## Connecting through an SSH tunnel
+
+If port 8453 on Site A is not reachable, tunnel it and tell Site B to use the tunnel:
+
+```bash
+ssh -L 8453:localhost:8453 build-server.example.org          # keep this open
+smg peer add /tmp/build-server.peer.json --url https://localhost:8453
+```
+
+Every site certificate is also valid for `localhost`, so the connection still verifies.
+
+## Updating and removing
+
+```bash
+cd ~/sbom-meta-governance && git pull && make install && make ui
+smg service install                    # restarts the daemon
+
+smg service uninstall                  # stop and remove the service
+rm -rf ~/.config/smg ~/.local/share/smg   # configuration, graph, keys and peer files
+```
+
+On Site A, `bitbake-layers remove-layer meta-sbom-demo` removes the demo layer.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `The smg daemon is not running` | Start it: `smg daemon` or `smg service install`. Logs: `journalctl --user -u smg -f` (Linux), `~/.local/share/smg/daemon.log` (macOS). |
+| `unknown_peer` in `smg status` | No peer file for that site name, or the manifest's `from:` does not match the peer's name. |
+| `unavailable` | Site A's daemon is down, port 8453 is blocked, or Site A has not added this site's peer file (it refuses the handshake). |
+| `untrusted: peer certificate rejected` | The host name used is not in Site A's certificate. Re-run `smg init --force --new-identity --san <name>` on Site A and exchange peer files again, or use the tunnel. |
+| `denied` | Site A added this site without the scope the request needs. |
+| `rejected` | The response was not signed by the key in Site A's peer file. Nothing was added to the graph. |
+| `No pkgdata found` | `--build-dir` is not a Yocto build directory, or bitbake has not built anything there yet. |

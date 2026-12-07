@@ -1,0 +1,83 @@
+"""The daemon: watch every configured environment and keep the knowledge graph current."""
+from __future__ import annotations
+
+import signal
+import threading
+import time
+from datetime import datetime, timezone
+
+from . import collectors, config, pki
+from .api import App
+from .federation import Federation
+from .model import now_iso
+from .store import Store
+
+
+class Daemon:
+    def __init__(self, cfg: dict):
+        self.cfg = cfg
+        self.started = now_iso()
+        self.store = Store(config.state_dir(cfg))
+        self.federation = Federation(cfg, self.store, self.log)
+        self.collectors = [collectors.build(c, cfg["site"], self.federation.resolve) for c in cfg["collectors"]]
+        self._seen: dict[str, str] = {}        # collector -> fingerprint already collected
+        self._pending: dict[str, str] = {}     # collector -> fingerprint waiting to settle
+        self.stop = threading.Event()
+
+    @staticmethod
+    def log(message: str):
+        print(f"{datetime.now(timezone.utc).strftime('%H:%M:%SZ')}  smg  {message}", flush=True)
+
+    def tick(self) -> bool:
+        """Check every environment once. Returns True if the graph changed."""
+        changed = False
+        wanted = set()
+        for collector in self.collectors:
+            try:
+                wanted |= set(collector.wanted())
+                fingerprint = collector.fingerprint()
+                if fingerprint == self._seen.get(collector.name):
+                    self._pending.pop(collector.name, None)
+                    continue
+                # A build writes its outputs over several seconds. Collect only once two
+                # consecutive checks see the same state, so a half-written build is never recorded.
+                if self._pending.get(collector.name) != fingerprint and collector.name in self._seen:
+                    self._pending[collector.name] = fingerprint
+                    self.log(f"{collector.name}: change detected, waiting for it to settle")
+                    continue
+                started = time.time()
+                for source, observation in collector.collect().items():
+                    events = self.store.replace(source, observation)
+                    for event in events:
+                        self.log(f"change  {source}  {event['text']}")
+                    changed |= bool(events)
+                self._seen[collector.name] = fingerprint
+                self._pending.pop(collector.name, None)
+                self.log(f"{collector.name}: collected in {time.time() - started:.1f}s")
+            except Exception as err:                       # one failing environment must not stop the rest
+                self.log(f"{collector.name}: collection failed: {err.__class__.__name__}: {err}")
+        self.federation.implicit = wanted
+        return changed
+
+    def run(self):
+        cfg = self.cfg
+        self.log(f"site '{cfg['site']}', state in {cfg['state_dir']}, checking every {cfg['interval']}s")
+        App(self).serve()
+        if not pki.has_identity(config.state_dir(cfg)):
+            self.log("federation disabled: no site identity (run: smg init)")
+        elif cfg["federation"]["enabled"] and cfg["federation"]["public_url"]:
+            self.federation.serve()
+        else:
+            # A site with no address for peers only asks; it opens no listening port.
+            self.log("federation: querying peers only (no public_url, so no listener)")
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(sig, lambda *_: self.stop.set())
+        while not self.stop.is_set():
+            self.tick()
+            try:
+                if self.federation.refresh_due():
+                    self.tick()                           # let dependents pick up the new answer now
+            except Exception as err:
+                self.log(f"federation refresh failed: {err.__class__.__name__}: {err}")
+            self.stop.wait(float(cfg["interval"]))
+        self.log("stopped")
