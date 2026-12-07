@@ -93,6 +93,8 @@ class _Handler(BaseHTTPRequestHandler):
     def setup(self):
         # The TLS handshake runs here, in this connection's thread, so a slow or hostile client
         # cannot stall the listener.
+        # A time limit, so a client that connects and then goes silent does not hold a thread.
+        self.request.settimeout(60)
         self.request = self.server.fed.context().wrap_socket(self.request, server_side=True)
         super().setup()
         fingerprint = pki.der_fingerprint(self.request.getpeercert(binary_form=True))

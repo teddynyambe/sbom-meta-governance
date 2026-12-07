@@ -182,6 +182,7 @@ On Site A, `bitbake-layers remove-layer meta-sbom-demo` removes the demo layer.
 | `The smg daemon is not running` | Start it: `smg daemon` or `smg service install`. Logs: `journalctl --user -u smg -f` (Linux), `~/.local/share/smg/daemon.log` (macOS). |
 | `unknown_peer` in `smg status` | No peer file for that site name, or the manifest's `from:` does not match the peer's name. |
 | `unavailable` | Site A's daemon is down, port 8453 is blocked, or Site A has not added this site's peer file (it refuses the handshake). |
+| `unavailable` with `handshake operation timed out` | The port accepts connections but a firewall in between drops TLS on it (seen on campus Wi-Fi). Use the [SSH tunnel](#connecting-through-an-ssh-tunnel). |
 | `untrusted: peer certificate rejected` | The host name used is not in Site A's certificate. Re-run `smg init --force --new-identity --san <name>` on Site A and exchange peer files again, or use the tunnel. |
 | `denied` | Site A added this site without the scope the request needs. |
 | `rejected` | The response was not signed by the key in Site A's peer file. Nothing was added to the graph. |
