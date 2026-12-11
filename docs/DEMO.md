@@ -1,4 +1,4 @@
-# Demonstration: the producer changes a version, the consumer decides
+# Demonstration script
 
 Prerequisite: both sites installed as described in [INSTALL.md](INSTALL.md), including the demo
 layer on Site A (step A4) and `cve-check` enabled in the Yocto build.
@@ -18,12 +18,16 @@ The demonstration shows:
 4. A person at the consumer **adopts** or **declines** the offer. Only adopting changes what
    the consumer's component depends on.
 
-Two producer changes are used:
+The script has six parts. Parts 1 and 2 need only the two sites; the others say what they need.
 
-| Change at the producer | What the consumer sees | Decision |
+| Part | Shows | Needs |
 |---|---|---|
-| bash 5.2.21 → 5.2.37 | an offer with no vulnerability reported | adopt |
-| bash 5.2.37 → 5.1 | an offer carrying CVE-2022-3715 (High, CVSS 7.8) | decline |
+| 1 | bash 5.2.21 → 5.2.37: an offer with no vulnerability reported, adopted | two sites |
+| 2 | bash 5.2.37 → 5.1: an offer carrying CVE-2022-3715 (High, CVSS 7.8), declined | two sites, `cve-check` |
+| 3 | the certificates and keys behind the exchange | two sites |
+| 4 | one root of trust: a site enrols with the certificate authority, watched live | the authority ([CA.md](CA.md)) |
+| 5 | adapters: one build environment made of C and Python, watched by a chain | a third site ([THIRD-SITE.md](THIRD-SITE.md)) |
+| 6 | removing a site from the federation | the authority |
 
 CVE-2022-3715 is real. The NVD lists it for bash 5.1 before patch 8, and the layer's
 `bash_5.1.bb` builds the unpatched 5.1 release, so Yocto's own `cve-check` reports it as
@@ -38,6 +42,9 @@ cannot show a real one.)
 ```bash
 smg changes -f
 ```
+
+**Terminal on the authority's host, for Parts 4 and 6:**
+`docker compose -f ca/docker-compose.yml logs -f --tail 20 ca`.
 
 **Browser, Site B:** `smg ui`. For Site A's graph, run
 `ssh -L 8760:localhost:8750 build-server.example.org` and open
@@ -193,6 +200,145 @@ Site A logs `bash 5.1 -> 5.2.21` and `bash 5.2.21: CVE-2022-3715 no longer repor
 drift disappears. Site B, which uses 5.2.37, now sees 5.2.21 as the offer; `smg adopt bash`
 returns it to the starting state, and `smg offers` is empty again.
 
+## Part 3: what the sites show each other
+
+On either site:
+
+```bash
+smg identity
+# TLS certificate ... subject, names it is valid for, validity, sha256 fingerprint
+# Signing key ... Ed25519 public key
+# PRIVATE: never leaves this machine ... tls.key, signing.key
+
+smg peer show build-server        # the same public material, as held for the other site
+```
+
+The point to make: a site shares a certificate and a public signing key, never a private key.
+For an audience that wants to see the private half exist, `smg identity --private` prints it;
+replace the identity afterwards (`smg init --force --new-identity`, then re-enrol or
+re-exchange).
+
+## Part 4: one root of trust
+
+Needs the certificate authority running ([CA.md](CA.md)) and a site that has not joined yet
+(here `kali`, set up as in [THIRD-SITE.md](THIRD-SITE.md) up to step C3).
+
+**Terminal on the authority's host:** follow its log, and keep it visible.
+
+```bash
+docker compose -f ca/docker-compose.yml logs -f --tail 20 ca
+```
+
+**Operator:** allow the site to enrol.
+
+```bash
+docker compose -f ca/docker-compose.yml exec ca smg ca token kali
+```
+```
+TOKEN     the operator created an enrolment token for site 'kali' (one use, 24 hours)
+```
+
+**On the new site:** first with a wrong token, to show the refusal, then with the real one.
+
+```bash
+smg ca join https://ca.example.org:8455 --token wrong --fingerprint <root sha256>
+# error: the authority refused: no valid enrolment token for site 'kali'
+
+smg ca join https://ca.example.org:8455 --token <token> --fingerprint <root sha256> \
+    --san kali.demo --organization "Example Org" --unit "Firmware" --country US
+# This site now presents a certificate issued by the authority:
+#   subject  C=US,OU=Firmware,O=Example Org,CN=kali
+#   issuer   CN=SBOM Governance CA
+# Peers from the authority's directory: build-server, mac
+```
+
+The authority's log tells the story as it happens:
+
+```
+CSR       from ... for site 'kali': subject CN=kali; names localhost, 127.0.0.1
+REFUSED   site 'kali': no valid enrolment token for site 'kali'
+CSR       from ... for site 'kali': subject C=US,OU=Firmware,O=Example Org,CN=kali; names localhost, 127.0.0.1, kali.demo
+ENROLLED  site 'kali': certificate signed, serial ..., valid until ..., address https://kali.demo:8453
+JOINED    site 'kali' read the directory for the first time ...; it now knows: build-server, mac
+DIRECTORY site 'mac' ... received the current directory: build-server, kali, mac
+```
+
+**On Site B**, within a minute and with no file copied:
+
+```bash
+smg ca status                   # kali listed, trusted through: authority
+smg federate hello kali         # mutually authenticated; both certificates chain to the root
+smg peer show kali              # issued by CN=SBOM Governance CA
+```
+
+## Part 5: adapters, and a build made of two build systems
+
+On the third site, whose build environment `fastsum` is a C library and a Python tool:
+
+```bash
+smg adapter list                # built in: yocto, manifest; definitions: npm, python-requirements, dpkg, cyclonedx
+smg adapter list --store        # what the shared store offers
+smg adapter show python-requirements      # an adapter is a short YAML file, not code
+smg adapter test python-requirements --param dir=~/sbom-governance-demo-build/c-python/pysum
+# tabulate  0.9.0
+
+smg status                      # one build environment, fastsum/build, fed by three chained adapters
+smg show pysum                  # depends on bash, libfastsum, tabulate
+```
+
+`pysum`'s manifest names those three without versions. Each version comes from a different
+place: `libfastsum` from the C half's manifest, `tabulate` from `requirements.txt`, `bash`
+from Site A by federated query.
+
+```bash
+smg query 'SELECT ?name ?version WHERE {
+  ?c dcterms:title "pysum" ; ssc:dependsOn ?d .
+  ?d dcterms:title ?name ; ssc:hasVersion ?version } ORDER BY ?name'
+# bash        5.2.21
+# libfastsum  1.0.0
+# tabulate    0.9.0
+```
+
+Change the C half and watch the Python half's dependency follow:
+
+```bash
+cd ~/sbom-governance-demo-build/c-python
+echo 1.1.0 > libfastsum/VERSION && make
+smg changes                     # fastsum/build   libfastsum 1.0.0 -> 1.1.0
+smg drift                       # libfastsum   built 1.1.0   installed 1.0.0
+make install                    # drift gone
+```
+
+**From Site B**, ask the third site for what it builds:
+
+```bash
+smg federate sbom kali pysum    # signed CycloneDX: pysum, libfastsum, tabulate
+smg federate pull kali pysum    # into Site B's graph; then: smg ui, search for pysum
+```
+
+The third site's log (`journalctl --user -u smg -f`) names the caller and the answer given.
+
+## Part 6: removing a site
+
+**Operator:**
+
+```bash
+docker compose -f ca/docker-compose.yml exec ca smg ca revoke kali
+```
+```
+REVOKED   the operator revoked site 'kali'; other sites drop it at their next directory check
+```
+
+**On Site B**, within a minute:
+
+```bash
+smg ca status                   # kali is gone from the peers
+smg federate hello kali         # unknown_peer
+```
+
+Evidence already received from the revoked site stays in Site B's graph, with its origin and
+issue time, and is no longer refreshed. `smg federate drop kali pysum` removes it.
+
 ## A local change on Site B
 
 The same daemon watches the small project:
@@ -220,6 +366,9 @@ from. A site without a peer file on Site A cannot complete the TLS handshake at 
 
 A response whose signature does not verify under the key in Site A's peer file is reported as
 `rejected` and never enters the graph, neither as evidence in use nor as an offer.
+
+With a certificate authority, a certificate signed by the right root is still not enough: the
+caller must be the site the directory lists under that name, with exactly that certificate.
 
 ## Notes
 

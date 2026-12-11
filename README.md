@@ -20,6 +20,13 @@ Install it on any machine that builds software, point it at the build environmen
 - **carry vulnerability reports** from the producer's build (Yocto `cve-check`) through the
   federated SBOM, so the consumer sees a CVE on an offered version before deciding.
 
+- **read any build system through adapters**: an adapter is a YAML definition file, not code;
+  several adapters chain into one build environment (C + Python, Node.js + system packages),
+  and definitions are shared through a store;
+- **work under one root of trust** when you want it: a certificate authority service (a Docker
+  container) signs each site's certificate from a CSR and publishes a directory of sites, so
+  no peer files are copied by hand.
+
 The graph viewer is a separate plug-in:
 [sbom-meta-governance-ui](https://github.com/teddynyambe/sbom-meta-governance-ui).
 A small build environment to try it with:
@@ -38,6 +45,8 @@ export PATH=$PWD/.venv/bin:$PATH
 smg init --site build-server --adapter yocto --build-dir ~/yocto/build --san build-server.example.org
 # ...or any project described by an sbom-manifest.yaml
 smg init --site laptop --adapter manifest --manifest ~/project/sbom-manifest.yaml
+# ...or another build system, through an adapter definition (smg adapter list)
+smg init --site laptop --adapter npm --param dir=~/src/webshop --name webshop
 
 smg daemon              # run in this terminal, or: smg service install
 ```
@@ -52,10 +61,15 @@ smg drift               # built version differs from deployed version
 smg ui                  # open the graph viewer
 ```
 
-Step-by-step instructions for a two-site setup are in [docs/INSTALL.md](docs/INSTALL.md), and a
-demonstration script in [docs/DEMO.md](docs/DEMO.md). Adding a third site that both asks and
-answers, with a C + Python build watched by chained adapters, is in
-[docs/THIRD-SITE.md](docs/THIRD-SITE.md).
+## Documentation
+
+| Guide | What it covers |
+|---|---|
+| [docs/INSTALL.md](docs/INSTALL.md) | two sites, step by step: a Yocto producer and a laptop consumer |
+| [docs/DEMO.md](docs/DEMO.md) | the demonstration script, with expected output |
+| [docs/THIRD-SITE.md](docs/THIRD-SITE.md) | a third site that both asks and answers, with a C + Python build |
+| [docs/ADAPTERS.md](docs/ADAPTERS.md) | adapters: using, chaining, writing and sharing them |
+| [docs/CA.md](docs/CA.md) | the certificate authority: one root of trust, enrolment, directory, logs |
 
 ## The experiment: the producer changes bash, the consumer decides
 
@@ -160,11 +174,17 @@ smg peer export -o my-site.peer.json         # give this file to the other site
 smg peer add their-site.peer.json            # trust the other site's file
 ```
 
-There is no shared certificate authority. A site accepts exactly the certificates it was given.
+Used this way there is no certificate authority: a site accepts exactly the certificates it
+was given. The alternative, one root of trust for all sites, is described below. Either way:
+
+```bash
+smg identity                 # this site's certificate and signing key; where the private keys are
+smg peer show their-site     # the certificate and signing key held for a peer
+```
 
 | What is checked | Where |
 |---|---|
-| The caller holds a certificate from a peer file (TLS 1.3, client certificate required) | producer, at the handshake |
+| The caller holds a certificate from a peer file, or one signed by the authority's root and listed in its directory (TLS 1.3, client certificate required) | producer, at the handshake |
 | The caller's peer entry includes the scope the request needs (`sbom`, `build-details`) | producer, per request; otherwise HTTP 403 |
 | The response's signature verifies under the signing key pinned for that peer | consumer, before anything enters the graph |
 | How old the evidence is, from its issue time | consumer; reported as `fresh` or `stale` |
@@ -172,9 +192,24 @@ There is no shared certificate authority. A site accepts exactly the certificate
 ### One root of trust (optional)
 
 Exchanging peer files by hand suits two or three sites. For more, run the certificate
-authority service (a Docker container): each site sends it a CSR and receives a certificate
-signed by one root, and every site takes its peer list from the authority's directory, so no
-files are copied. See [docs/CA.md](docs/CA.md).
+authority service (a Docker container):
+
+```bash
+# on the authority's host
+SMG_CA_SANS="ca.example.org" docker compose -f ca/docker-compose.yml up -d --build
+docker compose -f ca/docker-compose.yml exec ca smg ca token laptop      # one-time token for a site
+docker compose -f ca/docker-compose.yml logs -f ca                       # CSRs, enrolments, joins
+
+# on the site
+smg ca join https://ca.example.org:8455 --token <token> --fingerprint <root sha256> \
+    --organization "Example Org" --country US
+smg ca status
+```
+
+Each site sends a CSR and receives a certificate signed by one root, and every site's daemon
+takes its peer list from the authority's directory, so no files are copied.
+`smg ca revoke <site>` un-enrols a site. Hand-added peers keep working beside directory
+peers. See [docs/CA.md](docs/CA.md).
 
 ### Offers: learning of a new version is not adopting it
 
@@ -299,6 +334,8 @@ def register(app):
   `do_packagedata` finishes; the image manifest only changes when the image is rebuilt.
 - Debug, development, documentation and locale packages are left out of the build view by
   default unless they are in the image (see `exclude`).
+- The certificate authority keeps its root key online, revokes by directory (no CRL or OCSP)
+  and does not renew certificates automatically (see [docs/CA.md](docs/CA.md)).
 - The local API has no authentication and binds to localhost. Do not expose it.
 
 ## Development

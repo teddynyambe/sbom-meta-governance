@@ -74,54 +74,68 @@ On every site that will query Site C, add a line to `/etc/hosts` (needs sudo):
 The name does not need to be in DNS. It must resolve on the asking machine and match a name
 in Site C's certificate. If Site C's address changes, only this line changes.
 
-## C4. Exchange peer files
+## C4. Make the sites trust each other
 
-Trust is pairwise: each pair of sites exchanges peer files once.
+Use the certificate authority if the federation has one; otherwise exchange peer files.
 
-If the federation has a certificate authority ([CA.md](CA.md)), skip the exchange: get a token
-from the authority's operator and run `smg ca join <authority> --token ... --san kali.demo`.
-The other sites then appear as peers by themselves, and Site C appears in theirs.
+### With a certificate authority (recommended)
 
-**Site C and Site B** (so Site B can query Site C):
+The authority's operator creates a one-time token for this site's name and gives it to you
+with the root fingerprint ([CA.md](CA.md)):
 
 ```bash
-# Site C
-smg peer export -o kali.peer.json            # copy this file to Site B
-# Site B
-smg peer add kali.peer.json
-smg peer export -o mac.peer.json             # copy this file to Site C
-# Site C
-smg peer add mac.peer.json --scope sbom
+# on the authority's host
+docker compose -f ca/docker-compose.yml exec ca smg ca token kali
 ```
 
-**Site C and Site A** (so Site C can get bash). The same exchange, with Site A's peer file
-added on Site C and `kali.peer.json` added on Site A:
+On Site C:
 
 ```bash
-# Site A
-smg peer add kali.peer.json --scope sbom
-# Site C
-smg peer add build-server.peer.json
+smg ca join https://ca.example.org:8455 --token <token> --fingerprint <root sha256> \
+    --san kali.demo --organization "Example Org" --unit "Firmware" --country US
+smg ca status                      # the other sites are listed as peers, "trusted through: authority"
 smg federate hello build-server
 ```
 
-If `hello` times out although the server is reachable, a firewall between the sites is
-dropping TLS on that port (see Troubleshooting in INSTALL.md). Site C already listens on 8453
-itself, so tunnel through another local port:
+Within a minute Site C appears in the other sites' peer lists too. Nothing is copied by hand.
+To watch it happen, follow the authority's log while you join (see C7).
+
+If a firewall drops TLS to the authority's host (see Troubleshooting in INSTALL.md), tunnel
+both ports. Site C listens on 8453 itself, so the producer's port needs another local number:
 
 ```bash
-ssh -f -N -L 8454:localhost:8453 build-server.example.org
-smg peer add build-server.peer.json --url https://localhost:8454
+ssh -f -N -L 8455:localhost:8455 -L 8454:localhost:8453 build-server.example.org
+smg ca join https://localhost:8455 --token <token> --fingerprint <root sha256> --san kali.demo
+smg peer set build-server --url https://localhost:8454
 ```
 
-Within the refresh interval, `smg show bash` on Site C lists bash at the version Site A builds.
+### Without one: exchange peer files
+
+Trust is pairwise: each pair of sites exchanges peer files once.
+
+```bash
+# Site C and Site B (so Site B can query Site C)
+smg peer export -o kali.peer.json            # on Site C; copy the file to Site B
+smg peer add kali.peer.json                  # on Site B
+smg peer export -o mac.peer.json             # on Site B; copy the file to Site C
+smg peer add mac.peer.json --scope sbom      # on Site C
+
+# Site C and Site A (so Site C can get bash): the same, both ways
+smg peer add kali.peer.json --scope sbom     # on Site A
+smg peer add build-server.peer.json          # on Site C   (--url https://localhost:8454 through a tunnel)
+smg federate hello build-server
+```
+
+Either way, within the refresh interval `smg show bash` on Site C lists bash at the version
+Site A builds.
 
 ## C5. Look at what is being shared
 
 ```bash
 smg identity                 # this site's certificate and signing key, and where the private keys are
-smg identity --pem           # the same, with the public PEM text that goes into the peer file
+smg identity --pem           # the same, with the public PEM text (what a peer file or the directory carries)
 smg peer show mac            # what this site holds about a peer: public material only
+smg ca status                # the authority joined, who issued this site's certificate, every peer
 ```
 
 For a demonstration, `smg identity --private` also prints the two private keys. A peer file
@@ -155,9 +169,30 @@ keeps the version it adopted and its copy of the SBOM is refreshed with the new 
 version. Changing `pysum/VERSION` instead produces an offer on Site B, which a person there
 adopts or declines.
 
+## C7. Watch the authority, and remove the site again
+
+On the authority's host:
+
+```bash
+docker compose -f ca/docker-compose.yml logs -f --tail 20 ca
+# TOKEN     the operator created an enrolment token for site 'kali' (one use, 24 hours)
+# CONNECTION from ... asked for the root certificate (first step of joining)
+# CSR       from ... for site 'kali': subject OU=Firmware,O=Example Org,C=US,CN=kali; names localhost, 127.0.0.1, kali.demo
+# ENROLLED  site 'kali': certificate signed, serial ..., valid until ..., address https://kali.demo:8453
+# JOINED    site 'kali' read the directory for the first time ...; it now knows: build-server, mac
+# DIRECTORY site 'mac' ... received the current directory: build-server, kali, mac
+
+docker compose -f ca/docker-compose.yml exec ca smg ca revoke kali      # un-enrol
+# REVOKED   the operator revoked site 'kali'; other sites drop it at their next directory check
+```
+
+After the revocation, `smg federate hello kali` on Site B fails within a minute: the site is
+no longer among its peers.
+
 ## Limits
 
 - Site B can ask Site C only for components Site C builds. Evidence Site C itself received
   from Site A (bash) is not passed on; Site B asks Site A for that directly.
-- The steps here were exercised with two sites on one machine. The firewall workaround and
-  the `/etc/hosts` step depend on your network.
+- The three-adapter chain, a listening third site and enrolment with the authority were each
+  exercised with sites simulated on one machine, and the authority with two real sites. The
+  firewall workaround and the `/etc/hosts` step depend on your network.

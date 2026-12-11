@@ -8,6 +8,10 @@ This guide sets up two sites that share SBOM evidence:
 | Watches | the Yocto build and its image | the project's `sbom-manifest.yaml` |
 | Federation | answers queries on port 8453 | asks Site A for the SBOM of `bash` |
 
+Two things are optional and have their own guides: reading other build systems through
+adapters ([ADAPTERS.md](ADAPTERS.md)), and replacing the hand exchange of peer files with a
+certificate authority ([CA.md](CA.md)). A third site is added in [THIRD-SITE.md](THIRD-SITE.md).
+
 Replace `build-server.example.org` with the name or address Site B uses to reach Site A.
 Both sites need Python 3.9 or newer and `git`. Site B needs a C compiler and `make` for the demo
 project.
@@ -112,10 +116,19 @@ smg service install            # launchd agent on macOS, systemd user unit on Li
 smg status
 ```
 
+`--adapter manifest` suits any project that declares itself in an `sbom-manifest.yaml`. Other
+build systems have their own adapters (`smg adapter list`), and several can be chained into
+one build environment.
+
 No `--san` is given, so this site only asks questions and opens no listening port.
 `smg status` shows `bash` from `build-server` as `unknown_peer` until the next section is done.
 
 ## Make the two sites trust each other
+
+There are two ways. This section exchanges peer files by hand, which needs nothing else and
+suits two sites. With a certificate authority, each site instead runs `smg ca join` once and
+the sites find each other through the authority's directory; follow [CA.md](CA.md) and skip to
+[Check it](#check-it).
 
 Each site exports a peer file holding its public certificate and public signing key, and the
 other site adds it. The files contain no secrets.
@@ -136,6 +149,13 @@ smg peer add /tmp/laptop.peer.json --scope sbom
 
 Compare the `certificate sha256` line printed by `smg peer add` with the other site's own value
 if the files travelled over a channel you do not trust.
+
+To look at what was exchanged:
+
+```bash
+smg identity                  # this site's certificate, signing key and where the private keys are
+smg peer show build-server    # the certificate and signing key held for the other site
+```
 
 ## Check it
 
@@ -176,11 +196,16 @@ smg peer add /tmp/build-server.peer.json --url https://localhost:8453
 
 Every site certificate is also valid for `localhost`, so the connection still verifies.
 
+For a peer that came from a certificate authority's directory there is no peer file to re-add;
+set the address instead: `smg peer set build-server --url https://localhost:8453`. If the
+authority itself is behind the same firewall, tunnel its port too
+(`ssh -L 8455:localhost:8455 ...`) and join with `https://localhost:8455`.
+
 ## Updating and removing
 
 ```bash
 cd ~/sbom-meta-governance && git pull && make install && make ui
-smg service install                    # restarts the daemon
+smg service install                    # restarts the daemon (needed after every update)
 
 smg service uninstall                  # stop and remove the service
 rm -rf ~/.config/smg ~/.local/share/smg   # configuration, graph, keys and peer files
@@ -199,4 +224,9 @@ On Site A, `bitbake-layers remove-layer meta-sbom-demo` removes the demo layer.
 | `untrusted: peer certificate rejected` | The host name used is not in Site A's certificate. Re-run `smg init --force --new-identity --san <name>` on Site A and exchange peer files again, or use the tunnel. |
 | `denied` | Site A added this site without the scope the request needs. |
 | `rejected` | The response was not signed by the key in Site A's peer file. Nothing was added to the graph. |
+| `Unknown adapter '...'` | The adapter is not bundled or installed. `smg adapter list --store`, then `smg adapter install <name>`. |
+| `smg ca join`: `NOT the fingerprint you gave` | The service reached is not the authority you expect, or the fingerprint was mistyped. Nothing was sent. Get the value from `smg ca root` on the authority. |
+| `smg ca join`: `no valid enrolment token` | The token was used already, has expired (24 hours), or was created for a different site name than this site's `--site`. |
+| A peer from the directory is `unavailable` | Its published address is not reachable from here. Set another with `smg peer set <peer> --url ...`. |
+| A site is missing from `smg ca status` | It has not joined, it was revoked, or this site cannot reach the authority (it then keeps the peers it has). |
 | `No pkgdata found` | `--build-dir` is not a Yocto build directory, or bitbake has not built anything there yet. |
