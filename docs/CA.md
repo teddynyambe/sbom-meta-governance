@@ -41,6 +41,28 @@ volume can issue certificates, so restrict access to the host and back the volum
 
 Without Docker the same service runs as `smg ca init --san ca.example.org` then `smg ca serve`.
 
+## Watch the authority
+
+```bash
+docker compose -f ca/docker-compose.yml logs -f --tail 20 ca
+```
+
+| Line starts with | Meaning |
+|---|---|
+| `TOKEN` | the operator created an enrolment token for a site |
+| `CONNECTION` | a client asked for the root certificate, the first step of joining |
+| `CSR` | a signing request arrived: the site name, the subject fields and the names it asks for |
+| `ENROLLED` | the request was accepted and a certificate signed |
+| `REFUSED` | the request was turned down, with the reason (wrong or used token, wrong name, ...) |
+| `JOINED` | an enrolled site read the directory for the first time, and which sites it now knows |
+| `DIRECTORY` | a site received a directory that changed since it last looked |
+| `REVOKED` | the operator revoked a site |
+| `REJECTED` | a connection failed the TLS handshake |
+
+Sites check the directory every minute; those routine checks are logged only when the
+directory has changed, so the log stays readable. Enrolled sites present their certificate to
+the authority, which is how the log names them.
+
 ## Enrol a site
 
 **Operator of the authority:** create a one-time token for the site and pass it, with the

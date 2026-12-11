@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
 import time
 import urllib.error
@@ -340,10 +341,11 @@ def cmd_ca(args):
             server = ca.make_server(directory, args.host, args.port, log)
             log(f"authority '{ca.root_info(directory)['name']}' on https://{args.host}:{args.port}, "
                 f"root {ca.root_info(directory)['sha256']}")
+            signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
-                pass
+                log("stopped")
         elif args.ca_cmd == "token":
             token = ca.new_token(directory, args.site)
             print(f"Enrolment token for site '{args.site}' (works once, for {ca.TOKEN_HOURS} hours):\n  {token}")

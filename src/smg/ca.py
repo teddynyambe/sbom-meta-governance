@@ -270,6 +270,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.request.settimeout(30)
         self.request = self.server.context.wrap_socket(self.request, server_side=True)
         super().setup()
+        # An enrolled site presents its certificate, so the log can name it. A site that is
+        # about to enrol has none yet.
+        subject = (self.request.getpeercert() or {}).get("subject", ())
+        self.site = next((value for group in subject for key, value in group if key == "commonName"), None)
+        self.who = f"site '{self.site}'" if self.site else "a client with no certificate yet"
+        self.origin = f"{self.client_address[0]} ({self.who}, {self.request.version()})"
 
     def log_message(self, *args):
         pass
@@ -281,20 +287,35 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
-        self.server.log(f"{self.client_address[0]}  {self.command} {self.path}  -> HTTP {status}"
-                        + (f"  ({doc['error']})" if "error" in doc else ""))
 
     def do_GET(self):
+        log = self.server.log
         try:
             if self.path == "/ca/v1/root":
+                log(f"CONNECTION from {self.origin}: asked for the root certificate (first step of joining)")
                 return self.reply(200, root_info(self.server.directory))
             if self.path == "/ca/v1/sites":
-                return self.reply(200, listing(self.server.directory))
+                doc = listing(self.server.directory)
+                active = [s["name"] for s in doc["sites"] if not s["revoked"]]
+                version = hashlib.sha256(json.dumps(doc["sites"], sort_keys=True).encode()).hexdigest()
+                key = self.site or self.client_address[0]
+                seen = self.server.seen.get(key)
+                if seen is None and self.site:
+                    log(f"JOINED    site '{self.site}' read the directory for the first time from "
+                        f"{self.client_address[0]}; it now knows: {', '.join(n for n in active if n != self.site) or 'no other site yet'}")
+                elif seen != version:
+                    log(f"DIRECTORY {self.who} at {self.client_address[0]} received the current directory: "
+                        f"{', '.join(active) or 'empty'}")
+                self.server.seen[key] = version
+                return self.reply(200, doc)
+            log(f"CONNECTION from {self.origin}: GET {self.path} -> no such endpoint")
             self.reply(404, {"error": "no such endpoint"})
         except CAError as err:
+            log(f"ERROR     {self.origin}: {err}")
             self.reply(err.status, {"error": str(err)})
 
     def do_POST(self):
+        log = self.server.log
         if self.path != "/ca/v1/enroll":
             return self.reply(404, {"error": "no such endpoint"})
         length = int(self.headers.get("Content-Length") or 0)
@@ -302,13 +323,26 @@ class _Handler(BaseHTTPRequestHandler):
             return self.reply(413, {"error": "request body missing or too large"})
         try:
             body = json.loads(self.rfile.read(length))
-            issued = enroll(self.server.directory, body.get("site"), body.get("token", ""), body.get("csr", ""),
-                            body.get("signing_key", ""), body.get("url", ""))
         except ValueError:
+            log(f"REFUSED   enrolment from {self.client_address[0]}: the body is not JSON")
             return self.reply(400, {"error": "the body is not JSON"})
+        site = body.get("site")
+        try:
+            csr = x509.load_pem_x509_csr(str(body.get("csr", "")).encode())
+            names = [str(n.value) for n in csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value]
+            asked = f"subject {csr.subject.rfc4514_string()}; names {', '.join(names)}"
+        except Exception:
+            asked = "request not readable"
+        log(f"CSR       from {self.client_address[0]} for site '{site}': {asked}")
+        try:
+            issued = enroll(self.server.directory, site, body.get("token", ""), body.get("csr", ""),
+                            body.get("signing_key", ""), body.get("url", ""))
         except CAError as err:
+            log(f"REFUSED   site '{site}': {err}")
             return self.reply(err.status, {"error": str(err)})
-        self.server.log(f"ISSUED certificate to site '{issued['site']}', valid until {issued['not_after']}")
+        entry = _read_json(self.server.directory / "sites.json")[issued["site"]]
+        log(f"ENROLLED  site '{issued['site']}': certificate signed, serial {entry['serial'][:16]}..., "
+            f"valid until {issued['not_after'][:10]}, address {entry['url'] or '(does not listen)'}")
         self.reply(200, issued)
 
 
@@ -316,14 +350,46 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
 
     def handle_error(self, request, client_address):
-        pass                                               # failed handshakes are not worth a traceback
+        import sys
+        err = sys.exc_info()[1]
+        if isinstance(err, ssl.SSLError):
+            self.log(f"REJECTED  connection from {client_address[0]}: TLS handshake failed "
+                     f"({getattr(err, 'reason', None) or err.__class__.__name__})")
+
+
+def _watch(server: _Server):
+    """Report what the operator does with `smg ca token` and `smg ca revoke`, which run as
+    separate commands and change the files this service reads."""
+    def state():
+        tokens = _read_json(server.directory / "tokens.json")
+        sites = _read_json(server.directory / "sites.json")
+        return ({n: t["sha256"] for n, t in tokens.items()}, {n for n, s in sites.items() if s["revoked"]})
+    tokens, revoked = state()
+    while not server.stopping.wait(1.0):
+        try:
+            now_tokens, now_revoked = state()
+        except (OSError, ValueError):
+            continue                                       # a file is being rewritten; look again
+        enrolled = set(_read_json(server.directory / "sites.json"))
+        for name, digest in now_tokens.items():
+            if tokens.get(name) != digest:
+                server.log(f"TOKEN     the operator created an enrolment token for site '{name}' "
+                           f"(one use, {TOKEN_HOURS} hours)" + (" - a renewal" if name in enrolled else ""))
+        for name in now_revoked - revoked:
+            server.log(f"REVOKED   the operator revoked site '{name}'; other sites drop it at their next directory check")
+        tokens, revoked = now_tokens, now_revoked
 
 
 def make_server(directory: Path, host: str, port: int, log=print) -> _Server:
-    _root(directory)
+    _, root_cert = _root(directory)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.load_cert_chain(directory / "server.crt", directory / "server.key")
+    context.load_verify_locations(cadata=(directory / "root.crt").read_text())
+    context.verify_mode = ssl.CERT_OPTIONAL                # enrolled sites identify themselves
     server = _Server((host, port), _Handler)
     server.context, server.directory, server.log = context, directory, log
+    server.seen = {}                                       # site -> directory version it last received
+    server.stopping = threading.Event()
+    threading.Thread(target=_watch, args=(server,), daemon=True, name="ca-watch").start()
     return server

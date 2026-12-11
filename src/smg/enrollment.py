@@ -30,7 +30,8 @@ def root_path(state: Path) -> Path:
     return pki.identity_dir(state) / "ca.crt"
 
 
-def request(url: str, path: str, root_pem: str | None, body: dict | None = None, timeout: float = 20) -> dict:
+def request(url: str, path: str, root_pem: str | None, body: dict | None = None, timeout: float = 20,
+            identity: Path | None = None) -> dict:
     """One call to the authority. root_pem=None skips certificate checking and is used only to
     fetch the root itself, whose fingerprint the caller must then check."""
     parts = urlsplit(url)
@@ -44,6 +45,8 @@ def request(url: str, path: str, root_pem: str | None, body: dict | None = None,
         context.check_hostname = False
         context.verify_mode = ssl.CERT_NONE
     context.minimum_version = ssl.TLSVersion.TLSv1_3
+    if identity is not None:                               # an enrolled site says who it is
+        context.load_cert_chain(identity / "tls.crt", identity / "tls.key")
     conn = http.client.HTTPSConnection(parts.hostname, parts.port or 443, context=context, timeout=timeout)
     try:
         payload = json.dumps(body).encode() if body is not None else None
@@ -144,7 +147,10 @@ def sync(cfg: dict, log=print) -> dict:
     if not conf.get("url") or not root_path(state).exists():
         return {"added": [], "removed": []}
     root_pem = root_path(state).read_text()
-    doc = request(conf["url"], "/ca/v1/sites", root_pem, timeout=float(cfg["federation"]["timeout"]))
+    ident = pki.identity_dir(state)
+    issued = not pki.describe_cert((ident / "tls.crt").read_text())["self_signed"]
+    doc = request(conf["url"], "/ca/v1/sites", root_pem, timeout=float(cfg["federation"]["timeout"]),
+                  identity=ident if issued else None)
     directory = pki.peers_dir(state)
     known = pki.load_peers(state)
     added, removed, listed = [], [], set()
