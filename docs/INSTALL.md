@@ -61,8 +61,18 @@ cd ~/yocto && source oe-init-build-env build
 bitbake-layers add-layer ~/sbom-meta-governance/examples/yocto/meta-sbom-demo
 ```
 
-The layer offers bash 5.2.37 next to the 5.2.21 of Yocto scarthgap and keeps 5.2.21 selected,
-so adding it changes nothing yet.
+The layer adds bash 5.2.37 and bash 5.1 next to the 5.2.21 of Yocto scarthgap and keeps 5.2.21
+selected, so adding it changes nothing yet.
+
+For the vulnerability part of the demonstration the build must run Yocto's `cve-check`. Check
+`conf/local.conf` for a line like this, and add it if it is missing:
+
+```
+INHERIT += "cve-check"
+```
+
+The daemon reads the reports that class writes (`tmp*/deploy/cve/<recipe>_cve.json`);
+`smg vulns` lists them once the next collection has run.
 
 ## Site B: the laptop
 
@@ -142,6 +152,9 @@ smg ui                                # the local project joined to the federate
 Within one refresh interval (30 seconds) the daemon has fetched bash's SBOM by itself, because
 the project's manifest asks for it. The graph now holds `uthp-hello -> bash -> ...` with bash
 and its dependencies marked as received from `build-server`.
+
+That first answer is adopted as the version this site uses. Later version changes at Site A
+appear as offers (`smg offers`) and wait for `smg adopt` or `smg decline`.
 
 To see the graph of Site A from the laptop, forward its local API and open the viewer:
 

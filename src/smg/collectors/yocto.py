@@ -9,20 +9,26 @@ Operating environment  <build>/deploy*/images/<machine>/<image>.rootfs.manifest
     The packages actually installed in the last image that was built, which is what runs on
     the target. It only changes when the image itself is rebuilt.
 
+Vulnerabilities         <build>/tmp*/deploy/cve/<recipe>_cve.json
+    Written by Yocto's cve-check class (INHERIT += "cve-check") each time a recipe is built: the
+    NVD entries that name the recipe's product, each marked Patched, Unpatched or Ignored for
+    the version being built. Unpatched entries are recorded against the recipe's main package.
+
 Keeping the two apart is what exposes drift: a package rebuilt at a new version while the
 deployed image still carries the old one.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
 
 from rdflib.namespace import PROV
 
-from ..model import (DATA, SSC, Observation, add_component, add_node, component_iri, iso, new_graph,
-                     slug, timestamp)
+from ..model import (DATA, SSC, Observation, add_component, add_node, add_vulnerability, component_iri, iso,
+                     new_graph, severity_of, slug, timestamp)
 
 DEFAULT_EXCLUDE = r"(-dbg|-dev|-doc|-src|-staticdev|-ptest)$|-locale-|^locale-base-"
 
@@ -42,7 +48,26 @@ def parse_pkgdata(path: str) -> dict:
     rdepends = next((v for k, v in fields.items() if k.startswith("RDEPENDS:")), "")
     rprovides = next((v for k, v in fields.items() if k.startswith("RPROVIDES:")), "")
     return {"recipe": fields.get("PN", ""), "version": fields.get("PKGV") or fields.get("PV", ""),
+            "pv": fields.get("PV", ""),
             "rdepends": _names(rdepends), "rprovides": _names(rprovides)}
+
+
+def parse_cve_report(path: str) -> dict:
+    """{recipe: {"version": PV, "vulns": [unpatched entries]}} from one cve-check JSON report."""
+    out = {}
+    with open(path, encoding="utf-8") as handle:
+        report = json.load(handle)
+    for package in report.get("package", []):
+        vulns = []
+        for issue in package.get("issue", []):
+            if issue.get("status") != "Unpatched":
+                continue
+            score = float(issue.get("scorev3") or 0) or float(issue.get("scorev2") or 0)
+            vulns.append({"id": issue["id"], "severity": severity_of(score), "score": score,
+                          "summary": " ".join((issue.get("summary") or "").split())[:300],
+                          "url": issue.get("link", "")})
+        out[package["name"]] = {"version": package.get("version", ""), "vulns": sorted(vulns, key=lambda v: v["id"])}
+    return out
 
 
 def parse_manifest(path: Path):
@@ -63,8 +88,11 @@ class YoctoCollector:
         self.exclude = re.compile(conf.get("exclude", DEFAULT_EXCLUDE))
         self.pkgdata = self._find_pkgdata(conf.get("pkgdata_dir"))
         self.manifest_conf = conf.get("image_manifest")
+        self.cve_dir = self._find_cve_dir(conf.get("cve_dir"))
         self._cache: dict[str, tuple] = {}       # package -> (signature, parsed, original name)
         self._entries: list = []
+        self._cve_cache: dict[str, tuple] = {}   # report file -> (signature, parsed)
+        self._cve_entries: list = []
 
     # -- locating the build outputs ----------------------------------------------------------
     def _find_pkgdata(self, explicit):
@@ -76,6 +104,12 @@ class YoctoCollector:
         if not self.machine:
             self.machine = found[0].parent.name
         return found[0].parent
+
+    def _find_cve_dir(self, explicit):
+        if explicit:
+            return Path(explicit).expanduser()
+        found = [p for pattern in ("tmp*/deploy*/cve", "deploy*/cve") for p in self.build_dir.glob(pattern)]
+        return sorted(found)[0] if found else None
 
     def _manifest(self):
         """The current image manifest: the un-timestamped link bitbake repoints on each image build."""
@@ -100,6 +134,21 @@ class YoctoCollector:
         entries.sort()
         self._entries = entries
         digest = hashlib.sha1(repr(entries).encode())
+        if self.cve_dir is None:
+            self.cve_dir = self._find_cve_dir(None)          # appears with the first cve-check run
+        reports = []
+        if self.cve_dir and self.cve_dir.is_dir():
+            with os.scandir(self.cve_dir) as scan:
+                for entry in scan:
+                    if entry.name.endswith("_cve.json"):
+                        try:
+                            st = entry.stat()
+                        except OSError:
+                            continue
+                        reports.append((entry.name, st.st_mtime_ns, st.st_size))
+        reports.sort()
+        self._cve_entries = reports
+        digest.update(repr(reports).encode())
         manifest = self._manifest()
         if manifest and manifest.exists():
             st = manifest.stat()
@@ -130,7 +179,27 @@ class YoctoCollector:
         for gone in set(self._cache) - set(packages):
             del self._cache[gone]
 
+        # Vulnerability reports, per recipe. A report is used only for the version it was made for.
+        reported = {}
+        for name, mtime_ns, size in self._cve_entries:
+            cached = self._cve_cache.get(name)
+            if not cached or cached[0] != (mtime_ns, size):
+                try:
+                    cached = ((mtime_ns, size), parse_cve_report(str(self.cve_dir / name)))
+                except (OSError, ValueError, KeyError):
+                    continue                             # being rewritten by bitbake right now
+                self._cve_cache[name] = cached
+            reported.update(cached[1])
+        knows_vulns = bool(self._cve_entries)
+
         keep = {n for n in packages if n in deployed or not self.exclude.search(n)}
+        # A recipe's vulnerabilities go on one package: the one named like the recipe, or failing
+        # that the shortest-named package it produces.
+        main_package = {}
+        for name in sorted(keep, key=lambda n: (len(n), n)):
+            recipe = packages[name]["recipe"]
+            if recipe and (recipe not in main_package or name == recipe):
+                main_package[recipe] = name
         provides = {}
         for name in keep:
             for alias in packages[name]["rprovides"]:
@@ -153,6 +222,12 @@ class YoctoCollector:
             index[name] = {"version": pkg["version"], "deps": deps}
             comp = add_component(g, name, pkg["version"])
             g.add((comp, PROV.wasGeneratedBy, build_node))
+            if knows_vulns:
+                report = reported.get(pkg["recipe"]) if main_package.get(pkg["recipe"]) == name else None
+                vulns = report["vulns"] if report and report["version"] in (pkg["pv"], pkg["version"]) else []
+                index[name]["vulns"] = vulns
+                for vuln in vulns:
+                    add_vulnerability(g, comp, name, pkg["version"], vuln)
         for name, entry in index.items():
             comp = component_iri(name, entry["version"])
             for dep in entry["deps"]:

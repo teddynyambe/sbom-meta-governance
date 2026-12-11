@@ -13,8 +13,12 @@ Install it on any machine that builds software, point it at the build environmen
 - **answer federated queries** from trusted peer sites with signed CycloneDX SBOMs, over
   mutually authenticated TLS 1.3;
 - **ask peers** for the SBOM of components it depends on but does not build, verify the
-  signature, and join the answer to the local graph, re-checking on a timer so a rebuild at the
-  producer reaches the consumer without anyone asking again.
+  signature, and join the answer to the local graph, re-checking on a timer;
+- **keep the consumer in control**: when a producer starts building a different version, the
+  consumer's graph shows it as an *offer* beside the version in use, and a person adopts or
+  declines it. Nothing the consumer depends on changes by itself;
+- **carry vulnerability reports** from the producer's build (Yocto `cve-check`) through the
+  federated SBOM, so the consumer sees a CVE on an offered version before deciding.
 
 The graph viewer is a separate plug-in:
 [sbom-meta-governance-ui](https://github.com/teddynyambe/sbom-meta-governance-ui).
@@ -51,58 +55,47 @@ smg ui                  # open the graph viewer
 Step-by-step instructions for a two-site setup are in [docs/INSTALL.md](docs/INSTALL.md), and a
 demonstration script in [docs/DEMO.md](docs/DEMO.md).
 
-## The experiment: change the bash version and watch both graphs
+## The experiment: the producer changes bash, the consumer decides
 
 This needs both sites installed ([docs/INSTALL.md](docs/INSTALL.md)), including the demo layer
-of step A4, which offers bash 5.2.37 beside 5.2.21. Do the steps in this order. Step 2 is the
-experiment's input: without it, bitbake rebuilds the same version and nothing changes in
-either graph.
+of step A4, which adds bash 5.2.37 and bash 5.1 beside the 5.2.21 of Yocto scarthgap. The full
+script with expected output is [docs/DEMO.md](docs/DEMO.md); this is the short form.
 
-**1. Open the observers.** On each site, in its own terminal:
+**1. Open the observers.** On each site: `smg changes -f`. On the consumer also `smg ui`, and
+check that `smg federate status` says `fresh`.
 
-```bash
-smg changes -f          # leave running
-```
-
-Check the starting state on the laptop: `smg federate status` must say `fresh` (if it says
-`unavailable`, see [Troubleshooting](docs/INSTALL.md#troubleshooting)), and `smg show bash`
-shows 5.2.21.
-
-**2. Change the version in the build configuration.** On the build server, edit
-`conf/local.conf` in the Yocto build directory and add this line at the end:
+**2. Change the version in the producer's build configuration.** This is the experiment's
+input: without it bitbake rebuilds the same version and nothing changes. In `conf/local.conf`
+of the Yocto build directory:
 
 ```
 PREFERRED_VERSION_bash = "5.2.37"
 ```
 
-Confirm bitbake has picked it up before building:
+**3. Check and build.**
 
 ```bash
-cd ~/yocto && source oe-init-build-env build
-grep PREFERRED_VERSION_bash conf/local.conf     # the line you added
-bitbake -e bash | grep '^PV='                   # PV="5.2.37"
-```
-
-**3. Build.**
-
-```bash
+bitbake -e bash | grep '^PV='            # PV="5.2.37"
 bitbake -c clean bash && bitbake bash
 ```
 
-**4. Observe.**
+**4. Observe.** The producer logs `bash 5.2.21 -> 5.2.37`. Within 30 seconds the consumer logs
+`build-server now builds bash 5.2.37; in use here: 5.2.21 (not adopted)`. In its viewer the
+dependency on 5.2.21 is unchanged and 5.2.37 hangs beside it on a green dashed edge.
 
-| Where | What appears |
-|---|---|
-| Build server, `smg changes -f` | `uthp/build  bash 5.2.21 -> 5.2.37` |
-| Build server, `smg drift` | bash built at 5.2.37, deployed at 5.2.21 |
-| Laptop, `smg changes -f`, within 30 seconds | `peer/build-server/bash  bash 5.2.21 -> 5.2.37` |
-| Laptop, `smg ui` | the project's dependency edge now ends at bash 5.2.37 |
+**5. Decide.** On the consumer: `smg adopt bash` (or the **Adopt** button). The dependency
+moves to 5.2.37.
 
-**5. Put it back.** Delete the line from `conf/local.conf`, then repeat step 3. Both logs show
-`bash 5.2.37 -> 5.2.21` and the drift disappears.
+**6. Repeat with a vulnerable version.** Set the line to `PREFERRED_VERSION_bash = "5.1"` and
+repeat step 3. Yocto's `cve-check` reports the real CVE-2022-3715 (High, 7.8) for bash 5.1;
+the consumer's offer shows it with a red badge. Decline it:
 
-[docs/DEMO.md](docs/DEMO.md) has the longer script, including a local change on the laptop and
-the access-control checks.
+```bash
+smg decline bash --reason "CVE-2022-3715 is unpatched in 5.1"
+```
+
+**7. Put it back.** Delete the line from `conf/local.conf`, repeat step 3, and `smg adopt bash`
+on the consumer.
 
 ## How it works
 
@@ -135,10 +128,16 @@ the same component name it identically and a federated answer joins the local gr
 
 **Collectors included**
 
-| Type | Build environment | Operating environment |
-|---|---|---|
-| `yocto` | `tmp*/pkgdata/<machine>/runtime-reverse` (rewritten by `bitbake <recipe>`) | the image's `.rootfs.manifest` under `deploy*/images/<machine>` |
-| `manifest` | a project's `sbom-manifest.yaml` and its version file | the installed version file |
+| Type | Build environment | Operating environment | Vulnerabilities |
+|---|---|---|---|
+| `yocto` | `tmp*/pkgdata/<machine>/runtime-reverse` (rewritten by `bitbake <recipe>`) | the image's `.rootfs.manifest` under `deploy*/images/<machine>` | `tmp*/deploy/cve/<recipe>_cve.json`, written by `cve-check` |
+| `manifest` | a project's `sbom-manifest.yaml` and its version file | the installed version file | none of its own; received from peers |
+
+**Vulnerabilities.** A report is never a direct edge from component to CVE. It is an
+`ssc:ComponentVulnerabilityMatch` that points at both, with the match method and a VEX status.
+Reports taken from `cve-check` are entries the build marked Unpatched for the version being
+built; their status is `ssc:UnderInvestigation`, because nobody has analysed exploitability.
+In a federated SBOM they travel as CycloneDX `vulnerabilities` with `analysis.state: in_triage`.
 
 Adding a build system means adding one module under `src/smg/collectors/`.
 
@@ -161,6 +160,25 @@ There is no shared certificate authority. A site accepts exactly the certificate
 | The caller's peer entry includes the scope the request needs (`sbom`, `build-details`) | producer, per request; otherwise HTTP 403 |
 | The response's signature verifies under the signing key pinned for that peer | consumer, before anything enters the graph |
 | How old the evidence is, from its issue time | consumer; reported as `fresh` or `stale` |
+
+### Offers: learning of a new version is not adopting it
+
+The consumer records which version of each federated component it uses. The first answer it
+ever receives is that starting point. From then on:
+
+| The producer answers with | The consumer's graph |
+|---|---|
+| the version in use | evidence refreshed; nothing else changes |
+| any other version | kept as an offer (`offer/<site>/<component>`), with the vulnerabilities the producer reported for it; the consumer's dependency edges stay on the version in use |
+
+```bash
+smg offers                              # what is waiting for a decision
+smg adopt bash                          # use the offered version; dependents now point at it
+smg decline bash --reason "CVE-..."     # stay; the offer remains visible, marked declined
+```
+
+Adopting and declining are logged with time and reason and written into the graph. If the
+producer returns to the version in use, the offer is withdrawn.
 
 A response that fails verification is discarded and logged, and the last accepted answer is
 kept. An unreachable peer is reported as `unavailable`, and the evidence already held stays in
@@ -186,6 +204,9 @@ A site initialised without `--san` or `--public-url` only asks: it opens no list
 | `smg changes [-f] [-n N]` | the change log; `-f` follows it live |
 | `smg show <component>` | versions and dependencies of one component in every environment |
 | `smg drift` | components whose built and deployed versions differ |
+| `smg vulns [component] [--min high]` | vulnerability reports in the graph, worst first |
+| `smg offers` | versions peers build that this site has not adopted |
+| `smg adopt <component>` / `smg decline <component> --reason "..."` | decide on an offer |
 | `smg query '<SPARQL>'` | query the graph; prefixes `ssc:`, `dcterms:`, `prov:`, `rdfs:` are predefined |
 | `smg export [-o file]` | the graph as Turtle |
 | `smg peer export / add / list / remove` | manage trusted sites |
@@ -241,6 +262,10 @@ def register(app):
 
 - The daemon records and compares; it does not run an OWL reasoner or SHACL validation.
   Transitive questions are answered with SPARQL property paths (`ssc:dependsOn+`).
+- Vulnerability data is whatever the build reports. The daemon does not query the NVD itself,
+  and a Yocto build without `cve-check` yields no reports.
+- An offer is the producer's current build. Once the producer has moved on, the evidence for
+  the version in use is the last answer received for it and is no longer refreshed.
 - Change detection is by polling (default every 5 seconds), not file-system events.
 - The Yocto collector reads package data, so it sees a rebuilt package as soon as
   `do_packagedata` finishes; the image manifest only changes when the image is rebuilt.

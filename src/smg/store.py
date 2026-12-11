@@ -16,7 +16,7 @@ from pathlib import Path
 from rdflib import Dataset, Graph
 from rdflib.namespace import DCTERMS, PROV, RDFS
 
-from .model import DATA, SOURCE, SSC, Observation, now_iso, slug
+from .model import DATA, SOURCE, SSC, Observation, now_iso, slug, vuln_text
 
 
 def diff_index(old: dict, new: dict) -> list[dict]:
@@ -30,6 +30,14 @@ def diff_index(old: dict, new: dict) -> list[dict]:
         if before["version"] != after["version"]:
             events.append({"kind": "version_changed", "component": name,
                            "from": before["version"], "to": after["version"]})
+        if "vulns" in before and "vulns" in after:       # both observations knew about vulnerabilities
+            was, now = {v["id"]: v for v in before["vulns"]}, {v["id"]: v for v in after["vulns"]}
+            for vid in sorted(now.keys() - was.keys()):
+                events.append({"kind": "vulnerability_reported", "component": name,
+                               "version": after["version"], "vulnerability": now[vid]})
+            for vid in sorted(was.keys() - now.keys()):
+                events.append({"kind": "vulnerability_cleared", "component": name,
+                               "version": after["version"], "vulnerability": was[vid]})
         added = sorted(set(after["deps"]) - set(before["deps"]))
         removed = sorted(set(before["deps"]) - set(after["deps"]))
         for dep in added:
@@ -51,6 +59,10 @@ def describe(event: dict) -> str:
         return f"{comp} now depends on {event['dependency']}"
     if kind == "dependency_removed":
         return f"{comp} no longer depends on {event['dependency']}"
+    if kind == "vulnerability_reported":
+        return f"{comp} {event['version']}: vulnerability {vuln_text(event['vulnerability'])}"
+    if kind == "vulnerability_cleared":
+        return f"{comp} {event['version']}: {event['vulnerability']['id']} no longer reported"
     if kind == "snapshot":
         return f"first observation: {event['components']} components"
     return event.get("detail", kind)
@@ -98,11 +110,16 @@ class Store:
                 self.seq = max(self.seq, event.get("seq", 0))
 
     # -- writes ------------------------------------------------------------------------------
-    def replace(self, source: str, obs: Observation) -> list[dict]:
-        """Replace one source's facts and return the change events this caused."""
+    def replace(self, source: str, obs: Observation, quiet: bool = False) -> list[dict]:
+        """Replace one source's facts and return the change events this caused.
+
+        quiet: record no events (the caller reports the change in its own words).
+        """
         with self.lock:
             first = source not in self.indexes
-            if first:
+            if quiet:
+                events = []
+            elif first:
                 events = [{"kind": "snapshot", "components": len(obs.index)}]
             else:
                 events = diff_index(self.indexes[source], obs.index)
@@ -115,23 +132,37 @@ class Store:
             self._persist(source, obs.graph)
             return self._record(source, obs.kind, events)
 
-    def remove(self, source: str):
+    def remove(self, source: str, quiet: bool = False):
         with self.lock:
             if source not in self.indexes:
                 return
-            self._record(source, self.meta[source]["kind"],
-                         [{"kind": "source_removed", "detail": "environment no longer present"}])
+            if not quiet:
+                self._record(source, self.meta[source]["kind"],
+                             [{"kind": "source_removed", "detail": "environment no longer present"}])
             self.dataset.graph(SOURCE[slug(source)]).remove((None, None, None))
             self.indexes.pop(source)
             self.meta.pop(source)
             for suffix in (".json", ".ttl"):
                 (self.dir / "graphs" / (slug(source) + suffix)).unlink(missing_ok=True)
 
-    def note(self, source: str, kind: str, detail: str):
+    @staticmethod
+    def source_iri(source: str):
+        return SOURCE[slug(source)]
+
+    def note(self, source: str, kind: str, detail: str, **fields):
         """Record an event that is not a component difference (for example a rejected response)."""
         with self.lock:
             return self._record(source, self.meta.get(source, {}).get("kind", "federated"),
-                                [{"kind": kind, "detail": detail}])
+                                [{"kind": kind, "detail": detail, **fields}])
+
+    def vulnerabilities(self, component: str = "") -> list[dict]:
+        """Every vulnerability report in the graph, worst first."""
+        with self.lock:
+            rows = [{"component": name, "version": entry["version"], "source": source,
+                     "kind": self.meta[source]["kind"], **vuln}
+                    for source, index in self.indexes.items() for name, entry in index.items()
+                    if not component or name == component for vuln in entry.get("vulns", [])]
+        return sorted(rows, key=lambda r: (-float(r.get("score") or 0), r["component"], r["id"], r["source"]))
 
     def _persist(self, source: str, graph: Graph):
         base = self.dir / "graphs" / slug(source)

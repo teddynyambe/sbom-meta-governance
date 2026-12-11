@@ -22,18 +22,23 @@ from .model import component_iri
 MAX_NODES = 400
 
 
-def graph_view(store, focus: str = "", depth: int = 1) -> dict:
-    """Nodes and edges for display: either the neighbourhood of one component or an overview."""
+def graph_view(store, focus: str = "", depth: int = 1, offers: list | None = None) -> dict:
+    """Nodes and edges for display: either the neighbourhood of one component or an overview.
+
+    offers: versions peers build that this site has not adopted (Federation.offers()). They are
+            drawn beside the version in use and never become the target of a local dependency.
+    """
+    offers = offers or []
     with store.lock:
         indexes, meta = store.indexes, store.meta
-        order = sorted(indexes, key=lambda s: {"build": 0, "operating": 1, "federated": 2}[meta[s]["kind"]])
+        order = sorted(indexes, key=lambda s: {"build": 0, "operating": 1, "federated": 2, "offer": 3}[meta[s]["kind"]])
 
         def holder(name, prefer):
             """Source whose description of `name` an edge from `prefer` should point at."""
             if name in indexes[prefer]:
                 return prefer
             federated = [s for s in order if meta[s]["kind"] == "federated" and name in indexes[s]]
-            others = [s for s in order if name in indexes[s]]
+            others = [s for s in order if meta[s]["kind"] != "offer" and name in indexes[s]]
             return (federated or others or [None])[0]
 
         total = len({(n, e["version"]) for s in order for n, e in indexes[s].items()})
@@ -62,7 +67,7 @@ def graph_view(store, focus: str = "", depth: int = 1) -> dict:
             interesting = {d["component"] for d in store.drift()}
             interesting |= {e["component"] for e in list(store.recent)[-60:] if e.get("component")}
             for s in order:
-                if meta[s]["kind"] == "federated":
+                if meta[s]["kind"] in ("federated", "offer"):
                     interesting.add(s.rsplit("/", 1)[-1])
                 elif len(indexes[s]) <= 50:
                     interesting |= set(indexes[s])
@@ -87,7 +92,7 @@ def graph_view(store, focus: str = "", depth: int = 1) -> dict:
         def attach(source, name):
             """Whether to draw the membership edge to the environment node. Colour already shows
             membership, so in a crowded view only the components that matter get the edge."""
-            if meta[source]["kind"] == "federated":
+            if meta[source]["kind"] in ("federated", "offer"):
                 return name == source.rsplit("/", 1)[-1]      # the component that was asked for
             return per_source[source] <= 30 or name == focus or name in drifted
 
@@ -101,7 +106,11 @@ def graph_view(store, focus: str = "", depth: int = 1) -> dict:
             iri = str(component_iri(name, entry["version"]))
             node = nodes.setdefault(iri, {"id": iri, "label": f"{name} {entry['version']}", "name": name,
                                           "version": entry["version"], "type": "SoftwareComponent",
-                                          "kinds": [], "sources": [], "drift": name in drifted})
+                                          "kinds": [], "sources": [], "drift": name in drifted,
+                                          "vulns": []})
+            for vuln in entry.get("vulns", []):
+                if vuln["id"] not in {v["id"] for v in node["vulns"]}:
+                    node["vulns"].append({k: vuln.get(k) for k in ("id", "severity", "score")})
             for other in order:                        # every environment holding this exact version
                 if indexes[other].get(name, {}).get("version") == entry["version"]:
                     if meta[other]["kind"] not in node["kinds"]:
@@ -127,6 +136,18 @@ def graph_view(store, focus: str = "", depth: int = 1) -> dict:
                     edge(iri, missing, "depends on")
                 elif (target, dep) in selected:
                     edge(iri, str(component_iri(dep, indexes[target][dep]["version"])), "depends on")
+        # An offered version hangs off whatever uses the adopted one, as a branch not taken.
+        for offer in offers:
+            offered = str(component_iri(offer["component"], offer["offered"]))
+            if offered not in nodes:
+                continue
+            nodes[offered]["offer"] = {"peer": offer["peer"], "in_use": offer["in_use"],
+                                       "declined": bool(offer["declined"])}
+            users = [str(component_iri(n, indexes[s][n]["version"])) for s, n in sorted(selected)
+                     if meta[s]["kind"] == "build" and offer["component"] in indexes[s][n]["deps"]]
+            in_use = str(component_iri(offer["component"], offer["in_use"])) if offer["in_use"] else None
+            for user in users or ([in_use] if in_use in nodes else []):
+                edge(user, offered, "declined" if offer["declined"] else "available, not adopted")
         return {"nodes": list(nodes.values()), "edges": edges, "total_components": total,
                 "truncated": truncated, "focus": focus}
 
@@ -134,7 +155,8 @@ def graph_view(store, focus: str = "", depth: int = 1) -> dict:
 def component_detail(store, name: str) -> dict:
     with store.lock:
         held = [{"source": s, "kind": store.meta[s]["kind"], "label": store.meta[s]["label"],
-                 "version": e["version"], "depends_on": e["deps"]} for s, e in store.lookup(name)]
+                 "version": e["version"], "depends_on": e["deps"], "vulnerabilities": e.get("vulns", [])}
+                for s, e in store.lookup(name)]
         dependents = sorted({n for s in store.indexes for n, e in store.indexes[s].items() if name in e["deps"]})
         return {"name": name, "held": held, "dependents": dependents}
 
@@ -170,11 +192,17 @@ class App:
         self.route("GET", "/api/status", lambda q, b: {
             "site": d.cfg["site"], "version": __version__, "seq": store.seq, "sources": store.counts(),
             "collectors": [c.name for c in d.collectors], "drift": len(store.drift()),
-            "federation": d.federation.report(), "peers": sorted(d.federation.peers()),
+            "federation": d.federation.report(), "offers": d.federation.offers(),
+            "vulnerabilities": len(store.vulnerabilities()), "peers": sorted(d.federation.peers()),
             "plugins": self.plugins, "started": d.started})
         self.route("GET", "/api/changes", lambda q, b: store.changes(int(q.get("since", 0)), int(q.get("limit", 200))))
         self.route("GET", "/api/drift", lambda q, b: store.drift())
-        self.route("GET", "/api/graph", lambda q, b: graph_view(store, q.get("focus", ""), int(q.get("depth", 1))))
+        self.route("GET", "/api/graph", lambda q, b: graph_view(store, q.get("focus", ""), int(q.get("depth", 1)),
+                                                                d.federation.offers()))
+        self.route("GET", "/api/offers", lambda q, b: d.federation.offers())
+        self.route("GET", "/api/vulnerabilities", lambda q, b: store.vulnerabilities(q.get("component", "")))
+        self.route("POST", "/api/federation/adopt", lambda q, b: self._decide(b, adopt=True))
+        self.route("POST", "/api/federation/decline", lambda q, b: self._decide(b, adopt=False))
         self.route("GET", "/api/component", lambda q, b: component_detail(store, q.get("name", "")))
         self.route("GET", "/api/components", lambda q, b: sorted(
             {n for s in store.indexes for n in store.indexes[s] if q.get("q", "") in n})[:int(q.get("limit", 50))])
@@ -188,6 +216,13 @@ class App:
         req = json.loads(body or b"{}")
         self.daemon.federation.subscribe(req["peer"], req["component"])
         return self.daemon.federation.pull(req["peer"], req["component"])
+
+    def _decide(self, body, adopt: bool):
+        req = json.loads(body or b"{}")
+        fed = self.daemon.federation
+        if adopt:
+            return fed.adopt(req["component"], req.get("peer"))
+        return fed.decline(req["component"], req.get("peer"), req.get("reason", ""))
 
     def _drop(self, q, body):
         req = json.loads(body or b"{}")

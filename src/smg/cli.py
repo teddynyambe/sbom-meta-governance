@@ -45,6 +45,27 @@ def print_event(event: dict):
     print(f"{event['time']}  #{event['seq']:<5} {event['source']:<28} {event['text']}")
 
 
+def vulns_text(vulns: list[dict]) -> str:
+    return ", ".join(f"{v['id']} ({v.get('severity')} {v.get('score')})" for v in vulns) or "none reported"
+
+
+def federation_table(rows: list[dict]):
+    table([[f["peer"], f["component"], f.get("status"), f.get("version"),
+            f.get("producer") if f.get("producer") != f.get("version") else "same", f.get("issued"), f.get("detail")]
+           for f in rows], ["peer", "component", "status", "in use here", "producer builds", "last answer issued", "detail"])
+
+
+def print_offers(offers: list[dict]):
+    for o in offers:
+        print(f"\n{o['peer']} builds {o['component']} {o['offered']}; this site uses {o['in_use']}.")
+        print(f"  vulnerabilities reported for {o['offered']}: {vulns_text(o['vulnerabilities'])}")
+        print(f"  vulnerabilities reported for {o['in_use']} (in use): {vulns_text(o['in_use_vulnerabilities'])}")
+        if o["declined"]:
+            print(f"  declined {o['declined']['time']}" + (f": {o['declined']['reason']}" if o["declined"]["reason"] else ""))
+        else:
+            print(f"  decide:  smg adopt {o['component']}   or   smg decline {o['component']} --reason \"...\"")
+
+
 # -- commands -------------------------------------------------------------------------------
 def cmd_init(args):
     path = Path(args.config).expanduser() if args.config else config.DEFAULT_PATH
@@ -106,9 +127,10 @@ def cmd_status(args):
           + ("  (see: smg drift)" if status["drift"] else ""))
     if status["federation"]:
         print()
-        table([[f["peer"], f["component"], f.get("status"), f.get("version"), f.get("issued"), f.get("received"),
-                f.get("detail")] for f in status["federation"]],
-              ["peer", "component", "status", "version", "issued", "received", "detail"])
+        federation_table(status["federation"])
+    print_offers(status.get("offers", []))
+    if status.get("vulnerabilities"):
+        print(f"\nvulnerability reports in the graph: {status['vulnerabilities']}  (see: smg vulns)")
     print(f"\npeers: {', '.join(status['peers']) or 'none'}   plug-ins: {', '.join(status['plugins']) or 'none'}")
 
 
@@ -138,8 +160,10 @@ def cmd_show(args):
     detail = call(cfg, "/api/component?name=" + urllib.parse.quote(args.component))
     if not detail["held"]:
         raise SystemExit(f"No component named '{args.component}' in the graph.")
-    table([[h["kind"], h["version"], h["source"], ", ".join(h["depends_on"]) or "-"] for h in detail["held"]],
-          ["environment", "version", "source", "depends on"])
+    names = {"federated": "from peer, in use", "offer": "from peer, not adopted"}
+    table([[names.get(h["kind"], h["kind"]), h["version"], h["source"], ", ".join(h["depends_on"]) or "-",
+            vulns_text(h["vulnerabilities"]) if h["vulnerabilities"] else "-"] for h in detail["held"]],
+          ["environment", "version", "source", "depends on", "vulnerabilities"])
     if detail["dependents"]:
         shown = detail["dependents"][:15]
         more = len(detail["dependents"]) - len(shown)
@@ -153,6 +177,44 @@ def cmd_drift(args):
         return
     table([[d["component"], d["build"], d["operating"], d["collector"]] for d in drift],
           ["component", "build environment", "operating environment", "collector"])
+
+
+def cmd_offers(args):
+    offers = call(config.load(args.config), "/api/offers")
+    if not offers:
+        print("No offers: every peer builds the version this site uses.")
+    print_offers(offers)
+
+
+def cmd_decide(args):
+    cfg = config.load(args.config)
+    body = {"component": args.component, "peer": args.peer}
+    if args.cmd == "adopt":
+        done = call(cfg, "/api/federation/adopt", json.dumps(body).encode())
+        print(f"Adopted {done['component']} {done['adopted']} from {done['peer']} (was {done['was']}). "
+              f"Dependents in the graph now point at {done['adopted']}.")
+    else:
+        done = call(cfg, "/api/federation/decline", json.dumps({**body, "reason": args.reason or ""}).encode())
+        print(f"Declined {done['component']} {done['declined']} from {done['peer']}. Still using {done['in_use']}. "
+              f"The offer stays visible in the graph, marked declined.")
+
+
+def cmd_vulns(args):
+    rows = call(config.load(args.config), "/api/vulnerabilities?component=" + urllib.parse.quote(args.component or ""))
+    order = ["none", "low", "medium", "high", "critical"]
+    rows = [r for r in rows if order.index(r.get("severity", "none")) >= order.index(args.min)]
+    if not rows:
+        print("No vulnerability reports" + (f" for {args.component}." if args.component else " at this severity."))
+        return
+    names = {"federated": "from peer, in use", "offer": "from peer, not adopted"}
+    shown = rows[:args.limit]
+    table([[r["id"], r["severity"], r["score"], r["component"], r["version"], names.get(r["kind"], r["kind"]),
+            r["source"]] for r in shown], ["vulnerability", "severity", "CVSS", "component", "version", "environment", "source"])
+    if len(rows) > len(shown):
+        print(f"\n{len(rows) - len(shown)} more (use -n, --min or name a component)")
+    if args.component and len(shown) <= 5:
+        for r in shown:
+            print(f"\n{r['id']}: {r.get('summary', '')}\n  {r.get('url', '')}")
 
 
 def cmd_query(args):
@@ -221,10 +283,10 @@ def cmd_federate(args):
     if args.fed_cmd == "pull":
         state = call(cfg, "/api/federation/pull", json.dumps({"peer": args.peer, "component": args.component}).encode())
         print(f"{args.component} from {args.peer}: {state['status']}"
-              + (f", version {state['version']}, issued {state['issued']}, received {state['received']}"
+              + (f", in use {state['version']}, producer builds {state.get('producer')}, issued {state['issued']}"
                  if state.get("version") else f" ({state.get('detail', '')})"))
         if state.get("version"):
-            print("Added to the graph and subscribed: it will be re-queried on the refresh timer.")
+            print("In the graph and subscribed: it will be re-queried on the refresh timer.")
         return
     if args.fed_cmd == "drop":
         call(cfg, "/api/federation/drop", json.dumps({"peer": args.peer, "component": args.component}).encode())
@@ -232,8 +294,8 @@ def cmd_federate(args):
         return
     if args.fed_cmd == "status":
         rows = call(cfg, "/api/federation")
-        table([[f["peer"], f["component"], f.get("status"), f.get("version"), f.get("issued"), f.get("received"),
-                f.get("detail")] for f in rows], ["peer", "component", "status", "version", "issued", "received", "detail"])
+        federation_table(rows)
+        print_offers(call(cfg, "/api/offers"))
         return
 
     # hello / sbom / get talk to the peer directly and do not need the local daemon.
@@ -307,6 +369,22 @@ def main(argv=None):
     p.set_defaults(fn=cmd_show)
 
     sub.add_parser("drift", help="components built at a different version than deployed").set_defaults(fn=cmd_drift)
+
+    sub.add_parser("offers", help="versions peers build that this site has not adopted").set_defaults(fn=cmd_offers)
+    for name, text in (("adopt", "start using the version a peer offers"),
+                       ("decline", "record that an offered version will not be used")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("component")
+        p.add_argument("--peer", help="needed only if several peers offer this component")
+        if name == "decline":
+            p.add_argument("--reason", help="why, e.g. the CVE that rules it out")
+        p.set_defaults(fn=cmd_decide)
+
+    p = sub.add_parser("vulns", help="vulnerability reports in the graph, worst first")
+    p.add_argument("component", nargs="?")
+    p.add_argument("--min", choices=["none", "low", "medium", "high", "critical"], default="none")
+    p.add_argument("-n", "--limit", type=int, default=30)
+    p.set_defaults(fn=cmd_vulns)
 
     p = sub.add_parser("query", help="run SPARQL (text or a file) against the graph")
     p.add_argument("sparql")
