@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -283,6 +284,8 @@ def print_public_identity(tls_cert: str, signing_key: str, pem: bool):
     cert = pki.describe_cert(tls_cert)
     print("TLS certificate (identifies the site on the connection; both sides must present one)")
     print(f"  subject            {cert['subject']}" + ("   (self-signed, no certificate authority)" if cert["self_signed"] else ""))
+    if not cert["self_signed"]:
+        print(f"  issued by          {cert['issuer']}   (a certificate authority)")
     print(f"  valid for names    {', '.join(cert['names'])}")
     print(f"  valid              {cert['not_before']} to {cert['not_after']}")
     print(f"  public key         {cert['public_key']}, signed with {cert['signature']}")
@@ -318,6 +321,100 @@ def cmd_identity(args):
         print("\n  (print them with --private; do that only for a demonstration)")
 
 
+def cmd_ca(args):
+    from . import ca, enrollment
+    directory = Path(getattr(args, "dir", None) or ca.default_dir()).expanduser()
+    try:
+        # -- the authority's side --------------------------------------------------------
+        if args.ca_cmd == "init":
+            sha = ca.init(directory, args.name, args.san or [], args.force)
+            print(f"Created certificate authority '{args.name}' in {directory}")
+            print(f"Root fingerprint (sha256), which sites check when they join:\n  {sha}")
+            print("Next: smg ca serve     and, for each site:  smg ca token <site>")
+        elif args.ca_cmd == "serve":
+            if not (directory / "root.crt").exists():
+                names = args.san or [n for n in os.environ.get("SMG_CA_SANS", "").replace(",", " ").split() if n]
+                sha = ca.init(directory, args.name or os.environ.get("SMG_CA_NAME", "SBOM Governance CA"), names)
+                print(f"Created certificate authority in {directory}; root fingerprint {sha}", flush=True)
+            log = lambda m: print(f"{time.strftime('%H:%M:%SZ', time.gmtime())}  smg-ca  {m}", flush=True)
+            server = ca.make_server(directory, args.host, args.port, log)
+            log(f"authority '{ca.root_info(directory)['name']}' on https://{args.host}:{args.port}, "
+                f"root {ca.root_info(directory)['sha256']}")
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+        elif args.ca_cmd == "token":
+            token = ca.new_token(directory, args.site)
+            print(f"Enrolment token for site '{args.site}' (works once, for {ca.TOKEN_HOURS} hours):\n  {token}")
+            print(f"Root fingerprint:\n  {ca.root_info(directory)['sha256']}")
+            print(f"On that site:\n  smg ca join https://<this-host>:<port> --token {token} \\\n"
+                  f"      --fingerprint {ca.root_info(directory)['sha256']}")
+        elif args.ca_cmd == "sites":
+            rows = ca.listing(directory)["sites"]
+            table([[r["name"], r["url"], r["subject"], r["issued"], r["not_after"][:10], r["revoked"] or "-",
+                    r["sha256"][:16]] for r in rows],
+                  ["site", "address", "subject", "issued", "valid until", "revoked", "certificate"])
+        elif args.ca_cmd == "revoke":
+            print(f"Revoked '{args.site}'. Sites drop it at their next directory check."
+                  if ca.revoke(directory, args.site) else f"'{args.site}' is not an enrolled, unrevoked site")
+        elif args.ca_cmd == "root":
+            info = ca.root_info(directory)
+            print(f"Authority '{info['name']}', root valid until {info['not_after']}\nsha256 fingerprint {info['sha256']}")
+            if args.pem:
+                print("\n" + info["root_cert"].strip())
+        # -- a site's side ---------------------------------------------------------------
+        elif args.ca_cmd == "join":
+            cfg = config.load(args.config)
+            root = enrollment.fetch_root(args.url)
+            print(f"Authority '{root['name']}' at {args.url}\n  root fingerprint (sha256) {root['sha256']}")
+            if args.fingerprint:
+                if args.fingerprint.replace(":", "").lower() != root["sha256"]:
+                    raise SystemExit("This is NOT the fingerprint you gave. Nothing was sent. "
+                                     "Check the address, or ask the authority's operator.")
+                print("  matches the fingerprint you gave")
+            elif not args.yes:
+                answer = input("Is this the fingerprint the authority's operator gave you? [y/N] ")
+                if answer.strip().lower() not in ("y", "yes"):
+                    raise SystemExit("Not joined.")
+            fields = {k: getattr(args, k) for k in ca.SUBJECT_FIELDS if getattr(args, k)}
+            issued = enrollment.join(cfg, args.url, args.token, root, args.san or [], fields, args.new_key)
+            saved = yaml.safe_load(Path(cfg["path"]).read_text()) or {}
+            saved.setdefault("federation", {}).setdefault("ca", {})["url"] = args.url
+            Path(cfg["path"]).write_text(yaml.safe_dump(saved, sort_keys=False))
+            cert = pki.describe_cert(issued["tls_cert"])
+            print(f"\nThis site now presents a certificate issued by the authority:\n"
+                  f"  subject  {cert['subject']}\n  issuer   {cert['issuer']}\n"
+                  f"  names    {', '.join(cert['names'])}\n  valid    {cert['not_before']} to {cert['not_after']}")
+            cfg = config.load(cfg["path"])
+            result = enrollment.sync(cfg)
+            peers = sorted(n for n, p in pki.load_peers(config.state_dir(cfg)).items() if p.get("ca"))
+            print(f"Peers from the authority's directory: {', '.join(peers) or 'none yet'}")
+            print("The running daemon picks the new certificate up by itself; no restart is needed.")
+        elif args.ca_cmd == "sync":
+            cfg = config.load(args.config)
+            result = enrollment.sync(cfg)
+            print(f"added or updated: {', '.join(result['added']) or 'none'}   removed: {', '.join(result['removed']) or 'none'}")
+        elif args.ca_cmd == "status":
+            cfg = config.load(args.config)
+            state = config.state_dir(cfg)
+            conf = cfg["federation"].get("ca") or {}
+            if not conf.get("url") or not enrollment.root_path(state).exists():
+                print("This site has not joined a certificate authority. Peers are added by hand (smg peer add).")
+                return
+            root = pki.describe_cert(enrollment.root_path(state).read_text())
+            own = pki.describe_cert((pki.identity_dir(state) / "tls.crt").read_text())
+            print(f"Authority   {conf['url']}\n  root      {root['subject']}, valid until {root['not_after']}\n"
+                  f"  sha256    {root['sha256']}")
+            print(f"This site   {own['subject']}\n  issued by {own['issuer']}, valid until {own['not_after']}")
+            peers = pki.load_peers(state)
+            table([[p["name"], "authority" if p.get("ca") else "added by hand", p.get("url", ""),
+                    ", ".join(p["scopes"]), p["fingerprint"][:16]] for p in peers.values()],
+                  ["peer", "trusted through", "address", "may request", "certificate"])
+    except (ca.CAError, enrollment.EnrollmentError) as err:
+        raise SystemExit(f"error: {err}")
+
+
 def cmd_peer(args):
     cfg = config.load(args.config)
     state = config.state_dir(cfg)
@@ -349,6 +446,21 @@ def cmd_peer(args):
             return
         table([[p["name"], p.get("url", ""), ", ".join(p["scopes"]), p["fingerprint"][:16]] for p in peers.values()],
               ["peer", "url", "may request", "certificate"])
+    elif args.peer_cmd == "set":
+        file = pki.peers_dir(state) / f"{args.name}.json"
+        if not file.exists():
+            raise SystemExit(f"No peer '{args.name}'. See: smg peer list")
+        peer = json.loads(file.read_text())
+        local = peer.setdefault("local", {})
+        if args.url is not None:                 # "" returns to the address in the directory
+            local["url"] = args.url
+            peer["url"] = args.url or peer.get("directory_url", "")
+            if not args.url:
+                local.pop("url")
+        if args.scope:
+            local["scopes"] = peer["scopes"] = args.scope
+        file.write_text(json.dumps(peer, indent=2))
+        print(f"Peer '{args.name}': address {peer.get('url') or '(none)'}, may request: {', '.join(peer['scopes'])}")
     elif args.peer_cmd == "remove":
         (pki.peers_dir(state) / f"{args.name}.json").unlink(missing_ok=True)
         print(f"Removed peer '{args.name}'")
@@ -564,9 +676,52 @@ def main(argv=None):
     x = ps.add_parser("show", help="the certificate and signing key held for a peer")
     x.add_argument("name")
     x.add_argument("--pem", action="store_true", help="also print the PEM text")
+    x = ps.add_parser("set", help="change what this site allows a peer, or the address it uses for it")
+    x.add_argument("name")
+    x.add_argument("--url", help="address to use for this peer, e.g. an SSH tunnel ('' = the published one)")
+    x.add_argument("--scope", action="append", help="what the peer may request: sbom, build-details")
     x = ps.add_parser("remove")
     x.add_argument("name")
     p.set_defaults(fn=cmd_peer)
+
+    p = sub.add_parser("ca", help="certificate authority: one root of trust, certificates issued from CSRs")
+    cs = p.add_subparsers(dest="ca_cmd", required=True)
+    def authority(name, text):
+        x = cs.add_parser(name, help=text)
+        x.add_argument("--dir", help="the authority's state directory (default $SMG_CA_DIR or ~/.local/share/smg-ca)")
+        return x
+    x = authority("init", "authority: create the root of trust")
+    x.add_argument("--name", default="SBOM Governance CA", help="the authority's name, in the root certificate")
+    x.add_argument("--san", action="append", help="host name or IP sites use to reach this service (repeatable)")
+    x.add_argument("--force", action="store_true")
+    x = authority("serve", "authority: run the service that signs CSRs and publishes the directory")
+    x.add_argument("--host", default="0.0.0.0")
+    x.add_argument("--port", type=int, default=int(os.environ.get("SMG_CA_PORT", 8455)))
+    x.add_argument("--name", help="used only if the authority has to be created first")
+    x.add_argument("--san", action="append")
+    x = authority("token", "authority: allow one site to enrol (one-time token)")
+    x.add_argument("site")
+    authority("sites", "authority: the directory of enrolled sites")
+    x = authority("revoke", "authority: remove a site from the federation")
+    x.add_argument("site")
+    x = authority("root", "authority: the root certificate's fingerprint")
+    x.add_argument("--pem", action="store_true")
+    x = cs.add_parser("join", help="site: send a CSR to the authority and install the certificate it issues")
+    x.add_argument("url", help="the authority's address, e.g. https://ca.example.org:8455")
+    x.add_argument("--token", required=True, help="one-time enrolment token from the authority's operator")
+    x.add_argument("--fingerprint", help="the root's sha256 fingerprint, from the operator (asked for if absent)")
+    x.add_argument("--yes", action="store_true", help="accept the root fingerprint shown without asking")
+    x.add_argument("--san", action="append", help="host name or IP peers use to reach this site (repeatable)")
+    x.add_argument("--organization", help="CSR subject: organisation (O)")
+    x.add_argument("--unit", help="CSR subject: organisational unit (OU)")
+    x.add_argument("--country", help="CSR subject: two-letter country code (C)")
+    x.add_argument("--state", help="CSR subject: state or province (ST)")
+    x.add_argument("--locality", help="CSR subject: city (L)")
+    x.add_argument("--email", help="CSR subject: contact e-mail address")
+    x.add_argument("--new-key", action="store_true", help="generate a new TLS key instead of reusing the site's")
+    cs.add_parser("sync", help="site: update the peer list from the authority's directory now")
+    cs.add_parser("status", help="site: the authority joined, this site's certificate and its peers")
+    p.set_defaults(fn=cmd_ca)
 
     p = sub.add_parser("federate", help="query a peer site")
     fs = p.add_subparsers(dest="fed_cmd", required=True)

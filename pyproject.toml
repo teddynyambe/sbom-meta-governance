@@ -4,14 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sbom-meta-governance"
-version = "0.3.0"
+version = "0.4.0"
 description = "A daemon that keeps a knowledge graph of software build metadata current and shares signed SBOM evidence between sites."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Teddy Nyambe" }]
-dependencies = ["rdflib>=6.2", "cryptography>=41", "PyYAML>=6"]
+dependencies = ["rdflib>=6.2", "cryptography>=42", "PyYAML>=6"]
 
 [project.optional-dependencies]
 test = ["pytest>=7"]

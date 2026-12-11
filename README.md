@@ -169,6 +169,13 @@ There is no shared certificate authority. A site accepts exactly the certificate
 | The response's signature verifies under the signing key pinned for that peer | consumer, before anything enters the graph |
 | How old the evidence is, from its issue time | consumer; reported as `fresh` or `stale` |
 
+### One root of trust (optional)
+
+Exchanging peer files by hand suits two or three sites. For more, run the certificate
+authority service (a Docker container): each site sends it a CSR and receives a certificate
+signed by one root, and every site takes its peer list from the authority's directory, so no
+files are copied. See [docs/CA.md](docs/CA.md).
+
 ### Offers: learning of a new version is not adopting it
 
 The consumer records which version of each federated component it uses. The first answer it
@@ -219,7 +226,9 @@ A site initialised without `--san` or `--public-url` only asks: it opens no list
 | `smg export [-o file]` | the graph as Turtle |
 | `smg adapter list [--store] / show / install / remove / test` | adapters: build systems described in shareable definition files |
 | `smg identity [--pem] [--private]` | this site's certificate and keys: what is shared and what is not |
-| `smg peer export / add / list / show / remove` | manage trusted sites; `show` prints the certificate held for a peer |
+| `smg peer export / add / list / show / set / remove` | manage trusted sites; `show` prints the certificate held for a peer |
+| `smg ca join / status / sync` | site: get a certificate from a certificate authority and take peers from its directory |
+| `smg ca init / serve / token / sites / revoke / root` | authority: run the root of trust (see [docs/CA.md](docs/CA.md)) |
 | `smg federate hello / sbom / pull / drop / status` | query a peer |
 | `smg ui` | open the graph viewer (needs the UI plug-in) |
 

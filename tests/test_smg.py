@@ -421,3 +421,83 @@ def test_identity_can_be_described(tmp_path):
     assert cert["sha256"] == pki.cert_fingerprint(peer["tls_cert"])
     assert len(pki.describe_signing_key(peer["signing_key"])["public_key_hex"]) == 64
     assert "PRIVATE" not in json.dumps(peer)             # a peer file never carries a private key
+
+
+# -- certificate authority: one root of trust, no peer files ---------------------------------
+def test_sites_enrol_with_an_authority_and_find_each_other(build, tmp_path):
+    import threading
+    from smg import ca, enrollment
+
+    authority = tmp_path / "authority"
+    root_sha = ca.init(authority, "Test CA", [])
+    server = ca.make_server(authority, "127.0.0.1", 0, log=lambda m: None)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"https://localhost:{server.server_address[1]}"
+
+    prod_cfg, prod_state = site(tmp_path, "producer", [{"type": "yocto", "build_dir": str(build), "name": "test"}])
+    cons_cfg, cons_state = site(tmp_path, "consumer", [])
+    cons_cfg["federation"]["public_url"] = ""
+    root = enrollment.fetch_root(url)
+    assert root["sha256"] == root_sha                      # what a person compares before joining
+
+    # No token, a wrong token, and a token issued for another site are all refused.
+    with pytest.raises(enrollment.EnrollmentError, match="no valid enrolment token"):
+        enrollment.join(prod_cfg, url, "guess", root, [], {})
+    other = ca.new_token(authority, "someone-else")
+    with pytest.raises(enrollment.EnrollmentError, match="no valid enrolment token"):
+        enrollment.join(prod_cfg, url, other, root, [], {})
+
+    token = ca.new_token(authority, "producer")
+    issued = enrollment.join(prod_cfg, url, token, root, ["build.example.org"],
+                             {"organization": "Example Org", "unit": "Firmware", "country": "US"})
+    cert = pki.describe_cert(issued["tls_cert"])
+    assert cert["issuer"] == "CN=Test CA" and not cert["self_signed"]
+    assert cert["subject"] == "C=US,OU=Firmware,O=Example Org,CN=producer"      # the fields the site supplied
+    assert "build.example.org" in cert["names"]
+    with pytest.raises(enrollment.EnrollmentError, match="no valid enrolment token"):
+        enrollment.join(prod_cfg, url, token, root, [], {})                    # a token works once
+    enrollment.join(cons_cfg, url, ca.new_token(authority, "consumer"), root, [], {})
+
+    # The authority never signs a request whose name differs from the token's site.
+    forged = enrollment.make_csr(cons_state, "producer", [], {})
+    with pytest.raises(ca.CAError, match="common name"):
+        ca.enroll(authority, "consumer", ca.new_token(authority, "consumer"), forged,
+                  (pki.identity_dir(cons_state) / "signing.pub").read_text())
+
+    for cfg in (prod_cfg, cons_cfg):
+        cfg["federation"]["ca"] = {"url": url, "sync": 0}
+    assert enrollment.sync(prod_cfg) == {"added": ["consumer"], "removed": []}
+    assert enrollment.sync(cons_cfg) == {"added": ["producer"], "removed": []}
+    assert pki.load_peers(cons_state)["producer"]["url"] == prod_cfg["federation"]["public_url"]
+
+    producer = Daemon(prod_cfg)
+    producer.tick(); producer.tick()
+    producer.federation.serve()
+    consumer = Federation(cons_cfg, Store(cons_state))
+    try:
+        result = consumer.fetch_sbom("producer", "bash")
+        assert result.ok, result.detail
+        assert result.doc["metadata"]["component"]["version"] == "5.2.21"
+
+        # A site whose certificate the root did not sign gets nowhere, even with a peer file.
+        _, rogue_state = site(tmp_path, "rogue", [])
+        rogue_cfg = json.loads(json.dumps(cons_cfg))
+        rogue_cfg.update(site="rogue", state_dir=str(rogue_state))
+        rogue_cfg["federation"]["ca"] = {}
+        pki.add_peer(rogue_state, pki.own_peer_file(prod_state, "producer", prod_cfg["federation"]["public_url"]), ["sbom"])
+        assert Federation(rogue_cfg, Store(rogue_state)).fetch_sbom("producer", "bash").status in ("untrusted", "unavailable")
+
+        # A local setting survives a directory check; revocation removes the peer on both sides.
+        peer_file = pki.peers_dir(cons_state) / "producer.json"
+        record = json.loads(peer_file.read_text())
+        record["local"] = {"scopes": ["sbom", "build-details"]}
+        peer_file.write_text(json.dumps(record))
+        enrollment.sync(cons_cfg)
+        assert pki.load_peers(cons_state)["producer"]["scopes"] == ["sbom", "build-details"]
+
+        assert ca.revoke(authority, "consumer")
+        assert producer.federation.sync_authority(force=True) == {"added": [], "removed": ["consumer"]}
+        assert consumer.fetch_sbom("producer", "bash").status == "denied"
+    finally:
+        producer.federation.server.shutdown()
+        server.shutdown()

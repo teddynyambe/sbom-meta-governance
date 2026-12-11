@@ -112,6 +112,7 @@ class Daemon:
         while not self.stop.is_set():
             self.tick()
             try:
+                self.federation.sync_authority()
                 if self.federation.refresh_due():
                     self.tick()                           # let dependents pick up the new answer now
             except Exception as err:

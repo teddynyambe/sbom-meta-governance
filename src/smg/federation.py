@@ -294,6 +294,8 @@ class Federation:
         self._ctx_stamp = None
         self._peers: dict[str, dict] = {}
         self.server = None
+        self.root_path = pki.identity_dir(self.state) / "ca.crt"   # present once the site joined an authority
+        self._ca_checked = 0.0
 
     @staticmethod
     def _load(path: Path) -> dict:
@@ -308,7 +310,8 @@ class Federation:
 
     # -- peers and TLS -----------------------------------------------------------------------
     def peers(self) -> dict[str, dict]:
-        stamp = tuple(sorted((p.name, p.stat().st_mtime_ns) for p in pki.peers_dir(self.state).glob("*.json")))
+        watched = [*pki.peers_dir(self.state).glob("*.json"), self.root_path, pki.identity_dir(self.state) / "tls.crt"]
+        stamp = tuple(sorted((p.name, p.stat().st_mtime_ns) for p in watched if p.exists()))
         if stamp != self._ctx_stamp:
             self._peers = pki.load_peers(self.state)
             self._ctx = None
@@ -327,10 +330,36 @@ class Federation:
             ctx.minimum_version = ssl.TLSVersion.TLSv1_3
             ctx.load_cert_chain(ident / "tls.crt", ident / "tls.key")
             ctx.verify_mode = ssl.CERT_REQUIRED
-            if peers:
-                ctx.load_verify_locations(cadata="\n".join(p["tls_cert"] for p in peers.values()))
+            # Trust anchors: the authority's root, if this site has joined one, and the
+            # self-signed certificates of peers added by hand. Either way a caller is served
+            # only if its certificate is the one recorded for a peer (see _Handler.setup).
+            anchors = [p["tls_cert"] for p in peers.values() if not p.get("ca")]
+            if self.root_path.exists():
+                anchors.append(self.root_path.read_text())
+            if anchors:
+                ctx.load_verify_locations(cadata="\n".join(anchors))
             self._ctx = ctx
         return self._ctx
+
+    def sync_authority(self, force: bool = False) -> dict | None:
+        """Bring the peer list in step with the authority's directory, on a timer."""
+        conf = self.conf.get("ca") or {}
+        if not conf.get("url") or not self.root_path.exists():
+            return None
+        if not force and time.time() - self._ca_checked < float(conf.get("sync", 60)):
+            return None
+        self._ca_checked = time.time()
+        from . import enrollment
+        try:
+            result = enrollment.sync(self.cfg, self.log)
+        except enrollment.EnrollmentError as err:
+            self.log(f"authority directory not updated (peers kept as they are): {err}")
+            return None
+        for name in result["added"]:
+            self.log(f"authority directory: '{name}' is now a peer")
+        for name in result["removed"]:
+            self.log(f"authority directory: '{name}' is revoked or no longer listed, removed from peers")
+        return result
 
     def serve(self):
         host, port = self.conf["listen"]["host"], int(self.conf["listen"]["port"])
@@ -350,11 +379,18 @@ class Federation:
         ident = pki.identity_dir(self.state)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_3
-        ctx.load_verify_locations(cadata=peer["tls_cert"])          # trust only this peer's certificate
+        if peer.get("ca") and self.root_path.exists():
+            ctx.load_verify_locations(cadata=self.root_path.read_text())   # the chain must end at the root...
+        else:
+            ctx.load_verify_locations(cadata=peer["tls_cert"])      # trust only this peer's certificate
         ctx.load_cert_chain(ident / "tls.crt", ident / "tls.key")
         conn = http.client.HTTPSConnection(url.hostname, url.port or 443, context=ctx,
                                            timeout=float(self.conf["timeout"]))
         try:
+            conn.connect()
+            # ...and the certificate must be the one the directory lists for this site.
+            if pki.der_fingerprint(conn.sock.getpeercert(binary_form=True)) != peer["fingerprint"]:
+                return FetchResult("untrusted", f"the certificate presented is not the one recorded for '{peer_name}'")
             conn.request("GET", path)
             response = conn.getresponse()
             body = response.read()
