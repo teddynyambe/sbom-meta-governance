@@ -213,11 +213,11 @@ A site initialised without `--san` or `--public-url` only asks: it opens no list
 | `smg federate hello / sbom / pull / drop / status` | query a peer |
 | `smg ui` | open the graph viewer (needs the UI plug-in) |
 
-Example query, everything `uthp-hello` depends on, transitively, with versions:
+Example query, everything `yocto-hello` depends on, transitively, with versions:
 
 ```bash
 smg query 'SELECT ?name ?version WHERE {
-  ?c dcterms:title "uthp-hello" ; ssc:dependsOn+ ?d .
+  ?c dcterms:title "yocto-hello" ; ssc:dependsOn+ ?d .
   ?d dcterms:title ?name ; ssc:hasVersion ?version } ORDER BY ?name'
 ```
 
@@ -232,10 +232,10 @@ interval: 5                       # seconds between checks
 api: {host: 127.0.0.1, port: 8750}
 collectors:
   - type: yocto
-    name: uthp
+    name: yocto
     build_dir: /home/me/yocto/build
-    machine: uthp                 # optional when the build has one machine
-    image: core-image-uthp        # optional when there is one image
+    machine: qemuarm64            # optional when the build has one machine
+    image: core-image-minimal     # optional when there is one image
     # exclude: '(-dbg|-dev|-doc|-src|-staticdev|-ptest)$|-locale-|^locale-base-'
   - type: manifest
     manifest: /home/me/project/sbom-manifest.yaml

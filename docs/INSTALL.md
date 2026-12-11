@@ -32,7 +32,7 @@ Site B might use to reach this machine with `--san`; the first one becomes the p
 
 ```bash
 smg init --site build-server \
-         --adapter yocto --build-dir ~/yocto/build --name uthp \
+         --adapter yocto --build-dir ~/yocto/build --name yocto \
          --san build-server.example.org
 ```
 
@@ -48,7 +48,7 @@ smg status
 ```
 
 The first collection of a full Yocto build takes a few seconds. `smg status` then lists two
-sources, `uthp/build` and `uthp/operating`. To keep the service running after you log out, run
+sources, `yocto/build` and `yocto/operating`. To keep the service running after you log out, run
 `sudo loginctl enable-linger $USER` once. To run in a terminal instead, use `smg daemon`.
 
 Port 8453 must be reachable from Site B. If a firewall is in the way, see
@@ -150,7 +150,7 @@ smg ui                                # the local project joined to the federate
 ```
 
 Within one refresh interval (30 seconds) the daemon has fetched bash's SBOM by itself, because
-the project's manifest asks for it. The graph now holds `uthp-hello -> bash -> ...` with bash
+the project's manifest asks for it. The graph now holds `yocto-hello -> bash -> ...` with bash
 and its dependencies marked as received from `build-server`.
 
 That first answer is adopted as the version this site uses. Later version changes at Site A

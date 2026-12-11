@@ -3,12 +3,12 @@
 The project keeps an `sbom-manifest.yaml` next to its build files:
 
     component:
-      name: uthp-hello
+      name: yocto-hello
       version_file: VERSION          # or  version: "1.0.0"
-    artifacts: [build/uthp-hello]    # what the build produces
+    artifacts: [build/yocto-hello]    # what the build produces
     installed:                       # optional: where `make install` puts it
-      path: ~/.local/bin/uthp-hello
-      version_file: ~/.local/share/uthp-hello/VERSION
+      path: ~/.local/bin/yocto-hello
+      version_file: ~/.local/share/yocto-hello/VERSION
     dependencies:
       - name: bash
         from: daily-server           # held by another site: resolved by federated query

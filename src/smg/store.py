@@ -1,6 +1,6 @@
 """The knowledge graph: one named graph per source, a persisted copy, and a change log.
 
-A source is one environment seen by one collector (for example "uthp/build") or one piece of
+A source is one environment seen by one collector (for example "yocto/build") or one piece of
 evidence received from a peer. Replacing a source's facts produces change events by comparing
 the component index before and after, so the log says what changed in terms a person reads:
 "bash 5.2.21 -> 5.2.37", not a list of triples.

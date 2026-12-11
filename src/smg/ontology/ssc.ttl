@@ -12,7 +12,7 @@
 #################################################################
 <http://systemscyber.colostate.edu/ssc> a owl:Ontology ;
     rdfs:label   "SBOM Lifecycle Governance Ontology (SSC)" ;
-    rdfs:comment "Ontology for trustworthy SBOM lifecycle governance in safety-critical cyber-physical systems (UTHP/Yocto prototype). External vocabularies (SPDX, PROV-O) are referenced by alignment, not imported, to keep the file loadable offline." ;
+    rdfs:comment "Ontology for trustworthy SBOM lifecycle governance in safety-critical cyber-physical systems (Yocto prototype). External vocabularies (SPDX, PROV-O) are referenced by alignment, not imported, to keep the file loadable offline." ;
     owl:versionInfo "0.1" .
 
 #################################################################

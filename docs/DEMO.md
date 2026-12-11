@@ -3,7 +3,7 @@
 Prerequisite: both sites installed as described in [INSTALL.md](INSTALL.md), including the demo
 layer on Site A (step A4) and `cve-check` enabled in the Yocto build.
 
-Site A (the producer) builds bash with Yocto. Site B (the consumer) builds `uthp-hello`, which
+Site A (the producer) builds bash with Yocto. Site B (the consumer) builds `yocto-hello`, which
 depends on bash and gets bash's SBOM from Site A by federated query.
 
 The demonstration shows:
@@ -72,7 +72,7 @@ been built before. It keeps the shared-state cache, so the rebuild takes seconds
 **Site A** records the change and the drift:
 
 ```
-uthp/build     bash 5.2.21 -> 5.2.37
+yocto/build     bash 5.2.21 -> 5.2.37
 ```
 ```bash
 smg drift        # bash   built 5.2.37   deployed 5.2.21
@@ -95,7 +95,7 @@ smg show bash
 # from peer, not adopted   5.2.37   offer/build-server/bash
 ```
 
-In Site B's viewer, `uthp-hello` still has its solid edge to bash 5.2.21. A green dashed edge
+In Site B's viewer, `yocto-hello` still has its solid edge to bash 5.2.21. A green dashed edge
 labelled *available, not adopted* leads to a hollow node, bash 5.2.37 (offered). The
 **Decisions** panel lists the offer with **Adopt** and **Decline** buttons.
 
@@ -103,7 +103,7 @@ The graph itself says the same thing:
 
 ```bash
 smg query 'SELECT ?version WHERE {
-  ?c dcterms:title "uthp-hello" ; ssc:dependsOn ?b .
+  ?c dcterms:title "yocto-hello" ; ssc:dependsOn ?b .
   ?b dcterms:title "bash" ; ssc:hasVersion ?version }'
 # 5.2.21
 ```
@@ -132,12 +132,12 @@ bitbake itself prints `WARNING: bash-5.1-r0 do_cve_check: Found unpatched CVE (C
 **Site A** records the version and the vulnerability:
 
 ```
-uthp/build     bash 5.2.37 -> 5.1
-uthp/build     bash 5.1: vulnerability CVE-2022-3715 (high 7.8)
+yocto/build     bash 5.2.37 -> 5.1
+yocto/build     bash 5.1: vulnerability CVE-2022-3715 (high 7.8)
 ```
 ```bash
 smg vulns bash
-# CVE-2022-3715  high  7.8  bash  5.1  build  uthp/build
+# CVE-2022-3715  high  7.8  bash  5.1  build  yocto/build
 ```
 
 **Site B** records the offer with the vulnerability the producer reported:
@@ -164,7 +164,7 @@ smg decline bash --reason "CVE-2022-3715 is unpatched in 5.1"
 ```
 
 The offer stays in the graph, greyed and marked *declined*, with the reason and time recorded.
-`uthp-hello` still depends on bash 5.2.37. The vulnerability is in the consumer's graph as
+`yocto-hello` still depends on bash 5.2.37. The vulnerability is in the consumer's graph as
 evidence about a version it does not use:
 
 ```bash
@@ -201,7 +201,7 @@ The same daemon watches the small project:
 cd ~/sbom-governance-demo-build
 make install                 # operating environment: 1.0.0 installed on this host
 echo 1.1.0 > VERSION && make
-smg changes                  # uthp-hello 1.0.0 -> 1.1.0
+smg changes                  # yocto-hello 1.0.0 -> 1.1.0
 smg drift                    # built 1.1.0, installed 1.0.0
 make install                 # drift gone
 ```
