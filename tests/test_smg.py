@@ -497,7 +497,7 @@ def test_sites_enrol_with_an_authority_and_find_each_other(build, tmp_path):
 
         ca.new_token(authority, "never-joined")
         assert ca.revoke(authority, "never-joined") == {"token_cancelled": True, "revoked": False}
-        assert ca.revoke(authority, "consumer") == {"token_cancelled": False, "revoked": True}
+        assert ca.revoke(authority, "consumer") == {"token_cancelled": True, "revoked": True}   # its unused renewal token goes too
         assert producer.federation.sync_authority(force=True) == {"added": [], "removed": ["consumer"]}
         assert consumer.fetch_sbom("producer", "bash").status == "denied"
     finally:
