@@ -1,0 +1,11 @@
+adapter: dpkg
+description: Debian, Ubuntu or Kali host - the packages installed on this machine, with their dependencies
+environments:
+  operating:
+    read:
+      - command: [dpkg-query, -W, '-f=${Package}\t${Version}\t${Depends}\n']
+        every: 300
+        format: lines
+        match: '^(?P<name>[^\t]+)\t(?P<version>[^\t]+)\t(?P<depends>.*)$'
+        depends_split: '[,|]'
+        depends_match: '^([a-z0-9][a-z0-9+.-]*)'

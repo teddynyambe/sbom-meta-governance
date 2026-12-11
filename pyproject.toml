@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sbom-meta-governance"
-version = "0.2.0"
+version = "0.3.0"
 description = "A daemon that keeps a knowledge graph of software build metadata current and shares signed SBOM evidence between sites."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -23,7 +23,7 @@ smg = "smg.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-smg = ["ontology/*.ttl"]
+smg = ["ontology/*.ttl", "adapters/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,18 @@
+adapter: cyclonedx
+description: Any build tool that writes a CycloneDX JSON SBOM (syft, cdxgen, Maven and Gradle plug-ins) - components only
+parameters:
+  file:
+    description: path to the CycloneDX JSON file the build writes (wildcards allowed)
+    required: true
+environments:
+  build:
+    read:
+      - file: "{file}"
+        format: json
+        name: metadata.component.name
+        version: metadata.component.version
+      - file: "{file}"
+        format: json
+        each: components
+        name: name
+        version: version

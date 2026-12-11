@@ -1,0 +1,18 @@
+adapter: npm
+description: Node.js project - the packages locked in package-lock.json (lockfile version 2 or 3)
+parameters:
+  dir:
+    description: project directory, the one that holds package-lock.json
+    required: true
+environments:
+  build:
+    read:
+      - file: "{dir}/package-lock.json"
+        format: json
+        each: packages
+        # The project itself is the entry with the empty key and carries its own name. Every
+        # other entry is keyed by its path, e.g. node_modules/a/node_modules/@scope/b.
+        name: [name, "@key"]
+        name_match: '(?:.*node_modules/)?(.+)'
+        version: version
+        depends: [dependencies, optionalDependencies]

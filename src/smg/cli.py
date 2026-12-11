@@ -11,7 +11,9 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import __version__, config, pki, service
+import yaml
+
+from . import __version__, adapters, collectors, config, pki, service
 
 
 # -- talking to the running daemon ----------------------------------------------------------
@@ -82,21 +84,46 @@ def cmd_init(args):
     # Without a name peers can dial, this site only makes federated queries; it does not answer them.
     cfg["federation"]["public_url"] = args.public_url or \
         (f"https://{names[0]}:{args.federation_port}" if names else "")
-    if args.adapter == "yocto":
-        if not args.build_dir:
-            raise SystemExit("--adapter yocto needs --build-dir (the directory that holds conf/ and tmp*/)")
-        collector = {"type": "yocto", "name": args.name or "yocto", "build_dir": str(Path(args.build_dir).expanduser())}
-        for key in ("machine", "image"):
-            if getattr(args, key):
-                collector[key] = getattr(args, key)
+    params = {}
+    for pair in args.param or []:
+        key, sep, value = pair.partition("=")
+        if not sep:
+            raise SystemExit(f"--param takes key=value, not '{pair}'")
+        params[key] = value
+    members = []
+    for kind in args.adapter or []:
+        if kind == "yocto":
+            if not args.build_dir:
+                raise SystemExit("--adapter yocto needs --build-dir (the directory that holds conf/ and tmp*/)")
+            member = {"adapter": "yocto", "build_dir": str(Path(args.build_dir).expanduser())}
+            for key in ("machine", "image"):
+                if getattr(args, key):
+                    member[key] = getattr(args, key)
+        elif kind == "manifest":
+            if not args.manifest:
+                raise SystemExit("--adapter manifest needs --manifest (path to sbom-manifest.yaml)")
+            member = {"adapter": "manifest", "manifest": str(Path(args.manifest).expanduser().resolve())}
+        else:
+            search = [path.parent / "adapters", adapters.bundled_dir()]
+            definition = adapters.find(kind, search)
+            if definition is None:
+                raise SystemExit(f"Unknown adapter '{kind}'. See: smg adapter list   and   smg adapter list --store")
+            member = {"adapter": kind}
+            for key, spec in (definition.get("parameters") or {}).items():
+                if key in params:
+                    member[key] = params[key]
+                elif (spec or {}).get("required"):
+                    raise SystemExit(f"--adapter {kind} needs --param {key}=...  ({(spec or {}).get('description', '')})")
+        members.append(member)
+    if len(members) == 1:
+        collector = members[0]
+        if args.name or collector["adapter"] == "yocto":
+            collector["name"] = args.name or "yocto"
         cfg["collectors"].append(collector)
-    elif args.adapter == "manifest":
-        if not args.manifest:
-            raise SystemExit("--adapter manifest needs --manifest (path to sbom-manifest.yaml)")
-        collector = {"type": "manifest", "manifest": str(Path(args.manifest).expanduser().resolve())}
-        if args.name:
-            collector["name"] = args.name
-        cfg["collectors"].append(collector)
+    elif members:
+        if not args.name:
+            raise SystemExit("Several adapters form one build environment: give it a name with --name")
+        cfg["collectors"].append({"name": args.name, "chain": members})
     saved = config.save(cfg, path)
     cfg = config.load(saved)
     state = config.state_dir(cfg)
@@ -333,6 +360,74 @@ def cmd_service(args):
         print(service.uninstall())
 
 
+def cmd_adapter(args):
+    path = Path(args.config).expanduser() if args.config else config.DEFAULT_PATH
+    cfg = config.load(path) if path.exists() else {**config.DEFAULTS, "path": str(path)}
+    search = adapters.dirs(cfg)
+    store = getattr(args, "store", None) or cfg["adapters"]["store"]
+    try:
+        if args.adapter_cmd == "list":
+            if args.store_listing:
+                index = yaml.safe_load(adapters.fetch(store, "index.yaml")) or {}
+                have = {a["name"] for a in adapters.available(search)}
+                print(f"Adapter store: {store}\n")
+                table([[n, ", ".join(e.get("environments", [])), "yes" if e.get("runs_commands") else "no",
+                        "yes" if n in have else "no", e.get("description")]
+                       for n, e in sorted((index.get("adapters") or {}).items())],
+                      ["adapter", "environments", "runs commands", "available here", "description"])
+            else:
+                table([[a["name"], a["origin"], "yes" if a["commands"] else "no", a["description"]]
+                       for a in adapters.available(search)], ["adapter", "origin", "runs commands", "description"])
+        elif args.adapter_cmd == "show":
+            for directory in search:
+                file = Path(directory) / f"{args.name}.yaml"
+                if file.exists():
+                    print(f"# {file}\n{file.read_text()}", end="")
+                    return
+            raise SystemExit(f"'{args.name}' is built in (Python code)" if args.name in adapters.BUILT_IN
+                             else f"No adapter '{args.name}' here. In the store? smg adapter list --store")
+        elif args.adapter_cmd == "install":
+            local = Path(args.name).expanduser()
+            if local.suffix in (".yaml", ".yml") and local.exists():
+                text, origin = local.read_text(), str(local)
+            else:
+                text, origin = adapters.fetch(store, f"{args.name}.yaml"), store
+            defn, saved = adapters.install(text, cfg, args.allow_commands)
+            print(f"Installed adapter '{defn['adapter']}' from {origin}\n  {saved}")
+            needs = [f"{k}: ..." for k, v in (defn.get("parameters") or {}).items() if (v or {}).get("required")]
+            print("Use it under 'collectors:' in " + cfg["path"] + ":\n  - adapter: " + defn["adapter"]
+                  + "".join(f"\n    {n}" for n in needs))
+        elif args.adapter_cmd == "remove":
+            file = adapters.user_dir(cfg) / f"{args.name}.yaml"
+            if not file.exists():
+                raise SystemExit(f"No installed adapter '{args.name}' in {file.parent} (bundled adapters cannot be removed)")
+            file.unlink()
+            print(f"Removed {file}")
+        elif args.adapter_cmd == "test":
+            local = Path(args.name).expanduser()
+            conf = {"name": "test"}
+            for pair in args.param or []:
+                key, _, value = pair.partition("=")
+                conf[key] = value
+            if local.suffix in (".yaml", ".yml") and local.exists():
+                from .collectors.declarative import DeclarativeCollector
+                collector = DeclarativeCollector(conf, cfg["site"], None, adapters.parse(local.read_text()))
+            else:
+                collector = collectors.build({**conf, "adapter": args.name}, cfg["site"], None, search)
+            observed = collector.collect()
+            if not observed:
+                print("The definition is valid, but nothing was found: check the parameters and that the files exist.")
+            for source, obs in observed.items():
+                print(f"\n{obs.kind} environment: {len(obs.index)} component(s)")
+                rows = sorted(obs.index.items())
+                table([[n, e["version"], ", ".join(e["deps"][:6]) + (" ..." if len(e["deps"]) > 6 else "")]
+                       for n, e in rows[:args.limit]], ["component", "version", "depends on"])
+                if len(rows) > args.limit:
+                    print(f"... and {len(rows) - args.limit} more (-n to show more)")
+    except adapters.AdapterError as err:
+        raise SystemExit(f"error: {err}")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="smg", description="SBOM metadata governance")
     parser.add_argument("--config", help=f"configuration file (default {config.DEFAULT_PATH})")
@@ -341,7 +436,10 @@ def main(argv=None):
 
     p = sub.add_parser("init", help="configure this site and create its identity")
     p.add_argument("--site", help="name other sites will know this one by")
-    p.add_argument("--adapter", choices=["yocto", "manifest"], help="kind of build environment to watch")
+    p.add_argument("--adapter", action="append",
+                   help="kind of build system to watch: yocto, manifest, or any name from `smg adapter list`. "
+                        "Repeat to chain several adapters into one build environment")
+    p.add_argument("--param", action="append", metavar="KEY=VALUE", help="a parameter of the adapter, e.g. dir=~/app")
     p.add_argument("--build-dir", help="yocto: the build directory")
     p.add_argument("--machine", help="yocto: MACHINE (found automatically if there is only one)")
     p.add_argument("--image", help="yocto: image name, e.g. core-image-minimal")
@@ -433,6 +531,24 @@ def main(argv=None):
     x.add_argument("component")
     fs.add_parser("status", help="state of every federated subscription")
     p.set_defaults(fn=cmd_federate)
+
+    p = sub.add_parser("adapter", help="adapters: build systems described in shareable definition files")
+    ads = p.add_subparsers(dest="adapter_cmd", required=True)
+    x = ads.add_parser("list", help="adapters usable on this site, or with --store those in the store")
+    x.add_argument("--store", dest="store_listing", action="store_true", help="list the adapter store instead")
+    x = ads.add_parser("show", help="print an adapter definition")
+    x.add_argument("name")
+    x = ads.add_parser("install", help="install an adapter from the store, or from a local .yaml file")
+    x.add_argument("name", help="adapter name in the store, or path to a definition file")
+    x.add_argument("--allow-commands", action="store_true", help="accept an adapter that runs programs on this machine")
+    x.add_argument("--store", help="store to install from (URL or directory) instead of the configured one")
+    x = ads.add_parser("remove", help="remove an installed adapter")
+    x.add_argument("name")
+    x = ads.add_parser("test", help="run an adapter once and print what it finds (changes nothing)")
+    x.add_argument("name", help="adapter name, or path to a definition file being written")
+    x.add_argument("--param", action="append", metavar="KEY=VALUE")
+    x.add_argument("-n", "--limit", type=int, default=20)
+    p.set_defaults(fn=cmd_adapter)
 
     p = sub.add_parser("service", help="run the daemon as a background service")
     ss = p.add_subparsers(dest="service_cmd", required=True)

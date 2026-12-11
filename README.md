@@ -101,7 +101,7 @@ on the consumer.
 
 ```
  build environment ──┐                      ┌── smg status / changes / show / drift / query
- (Yocto pkgdata,     ├─ collectors ─► knowledge graph ─► local API ─┼── graph viewer plug-in (/ui/)
+ (Yocto pkgdata,     ├─ adapters ───► knowledge graph ─► local API ─┼── graph viewer plug-in (/ui/)
   sbom-manifest.yaml)│                (RDF, one named  (localhost)  └── export as Turtle
  operating env ──────┘                 graph per source)
  (image manifest,                            ▲   │
@@ -126,12 +126,19 @@ origin of every fact stays known.
 for origin. A component's IRI is derived from its name and version only, so two sites that see
 the same component name it identically and a federated answer joins the local graph directly.
 
-**Collectors included**
+**Adapters.** A collector reads its environment through an *adapter*. Most adapters are a
+YAML definition file, not code, so a new build system is supported by writing a file; several
+adapters can be chained into one build environment; and definitions are shared through a
+store. See [docs/ADAPTERS.md](docs/ADAPTERS.md).
 
-| Type | Build environment | Operating environment | Vulnerabilities |
-|---|---|---|---|
-| `yocto` | `tmp*/pkgdata/<machine>/runtime-reverse` (rewritten by `bitbake <recipe>`) | the image's `.rootfs.manifest` under `deploy*/images/<machine>` | `tmp*/deploy/cve/<recipe>_cve.json`, written by `cve-check` |
-| `manifest` | a project's `sbom-manifest.yaml` and its version file | the installed version file | none of its own; received from peers |
+| Adapter | Kind | Build environment | Operating environment | Vulnerabilities |
+|---|---|---|---|---|
+| `yocto` | built in | `tmp*/pkgdata/<machine>/runtime-reverse` (rewritten by `bitbake <recipe>`) | the image's `.rootfs.manifest` under `deploy*/images/<machine>` | `tmp*/deploy/cve/<recipe>_cve.json`, written by `cve-check` |
+| `manifest` | built in | a project's `sbom-manifest.yaml` and its version file | the installed version file | none of its own; received from peers |
+| `npm` | definition | `package-lock.json` | | |
+| `python-requirements` | definition | pinned lines of `requirements.txt` | | |
+| `dpkg` | definition | | packages installed on the host | |
+| `cyclonedx` | definition | a CycloneDX JSON SBOM written by any build tool | | |
 
 **Vulnerabilities.** A report is never a direct edge from component to CVE. It is an
 `ssc:ComponentVulnerabilityMatch` that points at both, with the match method and a VEX status.
@@ -139,7 +146,6 @@ Reports taken from `cve-check` are entries the build marked Unpatched for the ve
 built; their status is `ssc:UnderInvestigation`, because nobody has analysed exploitability.
 In a federated SBOM they travel as CycloneDX `vulnerabilities` with `analysis.state: in_triage`.
 
-Adding a build system means adding one module under `src/smg/collectors/`.
 
 ## Federation
 
@@ -209,6 +215,7 @@ A site initialised without `--san` or `--public-url` only asks: it opens no list
 | `smg adopt <component>` / `smg decline <component> --reason "..."` | decide on an offer |
 | `smg query '<SPARQL>'` | query the graph; prefixes `ssc:`, `dcterms:`, `prov:`, `rdfs:` are predefined |
 | `smg export [-o file]` | the graph as Turtle |
+| `smg adapter list [--store] / show / install / remove / test` | adapters: build systems described in shareable definition files |
 | `smg peer export / add / list / remove` | manage trusted sites |
 | `smg federate hello / sbom / pull / drop / status` | query a peer |
 | `smg ui` | open the graph viewer (needs the UI plug-in) |
@@ -231,14 +238,21 @@ state_dir: ~/.local/share/smg     # graph, change log, identity, peer files
 interval: 5                       # seconds between checks
 api: {host: 127.0.0.1, port: 8750}
 collectors:
-  - type: yocto
+  - adapter: yocto              # `type:` is accepted as an older spelling
     name: yocto
     build_dir: /home/me/yocto/build
     machine: qemuarm64            # optional when the build has one machine
     image: core-image-minimal     # optional when there is one image
     # exclude: '(-dbg|-dev|-doc|-src|-staticdev|-ptest)$|-locale-|^locale-base-'
-  - type: manifest
+  - adapter: manifest
     manifest: /home/me/project/sbom-manifest.yaml
+  - name: appliance               # several adapters, one build environment
+    chain:
+      - {adapter: manifest, manifest: /home/me/appliance/sbom-manifest.yaml}
+      - {adapter: npm, dir: /home/me/appliance/frontend}
+      - {adapter: dpkg}
+adapters:
+  store: https://raw.githubusercontent.com/teddynyambe/sbom-meta-governance/main/src/smg/adapters
 federation:
   listen: {host: 0.0.0.0, port: 8453}
   public_url: https://build-server.example.org:8453   # empty: do not listen
@@ -266,6 +280,8 @@ def register(app):
   and a Yocto build without `cve-check` yields no reports.
 - An offer is the producer's current build. Once the producer has moved on, the evidence for
   the version in use is the last answer received for it and is no longer refreshed.
+- Adapter definitions report components, versions and dependencies only, and the adapter
+  store has no signatures (see [docs/ADAPTERS.md](docs/ADAPTERS.md)).
 - Change detection is by polling (default every 5 seconds), not file-system events.
 - The Yocto collector reads package data, so it sees a rebuilt package as soon as
   `do_packagedata` finishes; the image manifest only changes when the image is rebuilt.

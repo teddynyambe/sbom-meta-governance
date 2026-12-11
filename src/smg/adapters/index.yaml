@@ -1,0 +1,26 @@
+# Generated: python -m smg.adapters. Lists what `smg adapter list --store` shows.
+adapters:
+  cyclonedx:
+    description: Any build tool that writes a CycloneDX JSON SBOM (syft, cdxgen, Maven and Gradle plug-ins) - components only
+    environments:
+    - build
+    runs_commands: false
+    sha256: 88f5738ad139c56a8606bf535f152eff4bd80272a9ad69274a6fd07219c3b317
+  dpkg:
+    description: Debian, Ubuntu or Kali host - the packages installed on this machine, with their dependencies
+    environments:
+    - operating
+    runs_commands: true
+    sha256: 0840efe87ef964fa67e8a2e7cbf54ef5cb28a9586f3ec5a87e287e299ac0f385
+  npm:
+    description: Node.js project - the packages locked in package-lock.json (lockfile version 2 or 3)
+    environments:
+    - build
+    runs_commands: false
+    sha256: 30c1caaa827390dc0c67cee033ac69efc9a22cc03b25f2989e2207d9a142f032
+  python-requirements:
+    description: Python project - the pinned packages (name==version) in a requirements file
+    environments:
+    - build
+    runs_commands: false
+    sha256: bd02167fc5774e39500d7ccb9695e6c3d057cdb47a0aead426301967710bae9e

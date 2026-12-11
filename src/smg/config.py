@@ -15,6 +15,7 @@ DEFAULTS = {
     "interval": 5,                       # seconds between checks of each environment
     "api": {"host": "127.0.0.1", "port": 8750},
     "collectors": [],
+    "adapters": {"store": "https://raw.githubusercontent.com/teddynyambe/sbom-meta-governance/main/src/smg/adapters"},
     "federation": {
         "enabled": True,
         "listen": {"host": "0.0.0.0", "port": 8453},

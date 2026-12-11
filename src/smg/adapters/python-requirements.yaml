@@ -1,0 +1,15 @@
+adapter: python-requirements
+description: Python project - the pinned packages (name==version) in a requirements file
+parameters:
+  dir:
+    description: project directory
+    required: true
+  file:
+    description: requirements file, relative to the project directory
+    default: requirements.txt
+environments:
+  build:
+    read:
+      - file: "{dir}/{file}"
+        format: lines
+        match: '^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*==\s*(?P<version>[^\s;#\\]+)'

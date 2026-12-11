@@ -6,7 +6,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from . import collectors, config, pki
+from . import adapters, collectors, config, pki
 from .api import App
 from .federation import Federation
 from .model import now_iso
@@ -19,7 +19,7 @@ class Daemon:
         self.started = now_iso()
         self.store = Store(config.state_dir(cfg))
         self.federation = Federation(cfg, self.store, self.log)
-        self.collectors = [collectors.build(c, cfg["site"], self.federation.resolve) for c in cfg["collectors"]]
+        self.collectors = [collectors.build(c, cfg["site"], self.federation.resolve, adapters.dirs(cfg)) for c in cfg["collectors"]]
         self._seen: dict[str, str] = {}        # collector -> fingerprint already collected
         self._pending: dict[str, str] = {}     # collector -> fingerprint waiting to settle
         self._deferred: dict[str, float] = {}  # collector -> when removals started being held back

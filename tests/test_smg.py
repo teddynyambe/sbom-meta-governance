@@ -296,3 +296,117 @@ def test_sbom_carries_vulnerabilities(build, tmp_path):
     assert vuln["id"] == "CVE-2022-3715" and vuln["ratings"][0]["severity"] == "high"
     assert vuln["affects"] == [{"ref": "pkg:generic/bash@5.1"}] and vuln["analysis"]["state"] == "in_triage"
     assert [r["id"] for r in store.vulnerabilities("bash")] == ["CVE-2022-3715"]
+
+
+# -- adapters as definition files, chains and the store --------------------------------------
+def test_bundled_adapters_are_valid_and_indexed():
+    import yaml
+    from smg import adapters
+    directory = adapters.bundled_dir()
+    names = {a["name"] for a in adapters.available([directory])}
+    assert {"yocto", "manifest", "npm", "python-requirements", "dpkg", "cyclonedx"} <= names
+    assert yaml.safe_load((directory / "index.yaml").read_text()) == adapters.make_index(directory), \
+        "index.yaml is out of date: run python -m smg.adapters"
+
+
+def test_adapter_definition_problems_are_reported():
+    from smg import adapters
+    problems = adapters.validate({"adapter": "Bad Name", "environments": {"build": {"read": [
+        {"file": "{dir}/x", "command": ["a"], "format": "xml"}, {"file": "x", "format": "lines", "match": "(.+)"}]}}})
+    text = " ".join(problems)
+    assert "lower-case" in text and "description" in text and "exactly one" in text
+    assert "format" in text and "{dir}" in text and "(?P<name>" in text
+    assert adapters.validate({"adapter": "yocto", "description": "x",
+                              "environments": {"build": {"read": [{"file": "x", "format": "json", "name": "n"}]}}})
+
+
+def write_node_project(root: Path):
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "package-lock.json").write_text(json.dumps({"name": "shop", "version": "2.0.0", "lockfileVersion": 3, "packages": {
+        "": {"name": "shop", "version": "2.0.0", "dependencies": {"express": "^4"}},
+        "node_modules/express": {"version": "4.19.2", "dependencies": {"debug": "2.6.9"}},
+        "node_modules/debug": {"version": "2.6.9"},
+        "node_modules/express/node_modules/@scope/inner": {"version": "1.0.0"}}}))
+
+
+def test_declarative_adapter_reads_a_lockfile(tmp_path):
+    from smg import collectors
+    write_node_project(tmp_path / "shop")
+    collector = collectors.build({"adapter": "npm", "dir": str(tmp_path / "shop")}, "site")
+    observed = collector.collect()
+    index = observed["npm/build"].index
+    assert index["shop"] == {"version": "2.0.0", "deps": ["express"]}
+    assert index["express"]["deps"] == ["debug"] and index["@scope/inner"]["version"] == "1.0.0"
+    store = Store(tmp_path / "state")
+    store.replace("npm/build", observed["npm/build"])
+    rows = store.query('SELECT ?n WHERE { ?c dcterms:title "shop" ; ssc:dependsOn+ ?d . ?d dcterms:title ?n } ORDER BY ?n')
+    assert [r[0] for r in rows["rows"]] == ["debug", "express"]
+    before = collector.fingerprint()
+    time.sleep(0.01)
+    write_node_project(tmp_path / "shop")
+    assert collector.fingerprint() != before
+    with pytest.raises(SystemExit, match="needs 'dir'"):
+        collectors.build({"adapter": "npm"}, "site")
+    with pytest.raises(SystemExit, match="Unknown adapter"):
+        collectors.build({"adapter": "nope"}, "site")
+
+
+def test_chain_merges_adapters_into_one_environment_and_links_them(tmp_path):
+    """make builds the product, npm and pip supply its parts: one build environment, three adapters."""
+    from smg import collectors
+    project = tmp_path / "shop"
+    write_node_project(project)
+    (project / "requirements.txt").write_text("requests==2.32.3\nurllib3==2.2.1\n# comment\nflask>=2\n")
+    (project / "VERSION").write_text("7.1\n")
+    (project / "sbom-manifest.yaml").write_text(
+        "component: {name: shop-appliance, version_file: VERSION}\n"
+        "dependencies:\n  - {name: shop}\n  - {name: requests}\n  - {name: bash, from: producer}\n")
+    conf = {"name": "appliance", "chain": [
+        {"adapter": "manifest", "manifest": str(project / "sbom-manifest.yaml")},
+        {"adapter": "npm", "dir": str(project)},
+        {"adapter": "python-requirements", "dir": str(project)}]}
+    collector = collectors.build(conf, "site")
+    assert collector.wanted() == [("producer", "bash")]
+    observed = collector.collect()
+    assert list(observed) == ["appliance/build"]
+    obs = observed["appliance/build"]
+    assert obs.collector == "appliance"
+    assert {"shop-appliance", "shop", "express", "debug", "requests", "urllib3"} <= set(obs.index)
+    assert "flask" not in obs.index                    # not pinned, so no version to record
+    store = Store(tmp_path / "state")
+    store.replace("appliance/build", obs)
+    # The manifest named `shop` and `requests` without versions; the chain found them.
+    rows = store.query('SELECT ?n ?v WHERE { ?c dcterms:title "shop-appliance" ; ssc:dependsOn+ ?d . '
+                       '?d dcterms:title ?n ; ssc:hasVersion ?v } ORDER BY ?n')
+    assert [(r[0], r[1]) for r in rows["rows"]] == [
+        ("debug", "2.6.9"), ("express", "4.19.2"), ("requests", "2.32.3"), ("shop", "2.0.0")]
+    with pytest.raises(SystemExit, match="needs a 'name'"):
+        collectors.build({"chain": conf["chain"]}, "site")
+
+
+def test_adapter_store_install(tmp_path):
+    from smg import adapters
+    cfg = {"path": str(tmp_path / "conf" / "config.yaml")}
+    store = tmp_path / "store"
+    store.mkdir()
+    (store / "gomod.yaml").write_text(
+        "adapter: gomod\ndescription: Go modules in go.mod\nparameters: {dir: {required: true}}\n"
+        "environments:\n  build:\n    read:\n      - file: '{dir}/go.mod'\n        format: lines\n"
+        "        match: '^\\s+(?P<name>\\S+)\\s+(?P<version>v\\S+)'\n")
+    (store / "runs.yaml").write_text(
+        "adapter: runs\ndescription: runs a program\nenvironments:\n  operating:\n    read:\n"
+        "      - command: [echo, 'tool 1.0']\n        format: lines\n        match: '(?P<name>\\S+) (?P<version>\\S+)'\n")
+    defn, saved = adapters.install(adapters.fetch(str(store), "gomod.yaml"), cfg)
+    assert saved == tmp_path / "conf" / "adapters" / "gomod.yaml" and adapters.find("gomod", adapters.dirs(cfg))
+    with pytest.raises(adapters.AdapterError, match="runs these programs"):
+        adapters.install(adapters.fetch(str(store), "runs.yaml"), cfg)
+    adapters.install(adapters.fetch(str(store), "runs.yaml"), cfg, allow_commands=True)
+    with pytest.raises(adapters.AdapterError, match="does not exist"):
+        adapters.fetch(str(store), "missing.yaml")
+
+    from smg import collectors
+    (tmp_path / "go.mod").write_text("module x\nrequire (\n\tgithub.com/a/b v1.2.3\n)\n")
+    go = collectors.build({"adapter": "gomod", "dir": str(tmp_path)}, "site", None, adapters.dirs(cfg))
+    assert go.collect()["gomod/build"].index == {"github.com/a/b": {"version": "v1.2.3", "deps": []}}
+    ran = collectors.build({"adapter": "runs"}, "site", None, adapters.dirs(cfg)).collect()
+    assert ran["runs/operating"].index == {"tool": {"version": "1.0", "deps": []}}
