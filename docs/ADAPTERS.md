@@ -110,9 +110,9 @@ them. The default store is this repository's `src/smg/adapters/`. A site install
 
 ```bash
 smg adapter list --store
-smg adapter install gradle                    # by name, from the store
+smg adapter install dpkg --allow-commands                  # by name, from the store
 smg adapter install ./my-adapter.yaml         # or from a file
-smg adapter remove gradle
+smg adapter remove dpkg
 ```
 
 Installed definitions go to `~/.config/smg/adapters/` and take precedence over bundled ones of
