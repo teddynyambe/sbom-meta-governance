@@ -53,7 +53,9 @@ smg ui                  # open the graph viewer
 ```
 
 Step-by-step instructions for a two-site setup are in [docs/INSTALL.md](docs/INSTALL.md), and a
-demonstration script in [docs/DEMO.md](docs/DEMO.md).
+demonstration script in [docs/DEMO.md](docs/DEMO.md). Adding a third site that both asks and
+answers, with a C + Python build watched by chained adapters, is in
+[docs/THIRD-SITE.md](docs/THIRD-SITE.md).
 
 ## The experiment: the producer changes bash, the consumer decides
 
@@ -216,7 +218,8 @@ A site initialised without `--san` or `--public-url` only asks: it opens no list
 | `smg query '<SPARQL>'` | query the graph; prefixes `ssc:`, `dcterms:`, `prov:`, `rdfs:` are predefined |
 | `smg export [-o file]` | the graph as Turtle |
 | `smg adapter list [--store] / show / install / remove / test` | adapters: build systems described in shareable definition files |
-| `smg peer export / add / list / remove` | manage trusted sites |
+| `smg identity [--pem] [--private]` | this site's certificate and keys: what is shared and what is not |
+| `smg peer export / add / list / show / remove` | manage trusted sites; `show` prints the certificate held for a peer |
 | `smg federate hello / sbom / pull / drop / status` | query a peer |
 | `smg ui` | open the graph viewer (needs the UI plug-in) |
 

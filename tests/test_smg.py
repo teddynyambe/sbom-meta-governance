@@ -410,3 +410,14 @@ def test_adapter_store_install(tmp_path):
     assert go.collect()["gomod/build"].index == {"github.com/a/b": {"version": "v1.2.3", "deps": []}}
     ran = collectors.build({"adapter": "runs"}, "site", None, adapters.dirs(cfg)).collect()
     assert ran["runs/operating"].index == {"tool": {"version": "1.0", "deps": []}}
+
+
+def test_identity_can_be_described(tmp_path):
+    pki.create_identity(tmp_path, "kali", ["kali.demo", "10.0.0.7"])
+    peer = pki.own_peer_file(tmp_path, "kali", "https://kali.demo:8453")
+    cert = pki.describe_cert(peer["tls_cert"])
+    assert cert["subject"] == "CN=kali" and cert["self_signed"]
+    assert cert["names"] == ["localhost", "127.0.0.1", "kali.demo", "10.0.0.7"]
+    assert cert["sha256"] == pki.cert_fingerprint(peer["tls_cert"])
+    assert len(pki.describe_signing_key(peer["signing_key"])["public_key_hex"]) == 64
+    assert "PRIVATE" not in json.dumps(peer)             # a peer file never carries a private key

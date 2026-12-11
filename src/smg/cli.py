@@ -91,6 +91,7 @@ def cmd_init(args):
             raise SystemExit(f"--param takes key=value, not '{pair}'")
         params[key] = value
     members = []
+    manifests = list(args.manifest or [])
     for kind in args.adapter or []:
         if kind == "yocto":
             if not args.build_dir:
@@ -100,9 +101,9 @@ def cmd_init(args):
                 if getattr(args, key):
                     member[key] = getattr(args, key)
         elif kind == "manifest":
-            if not args.manifest:
-                raise SystemExit("--adapter manifest needs --manifest (path to sbom-manifest.yaml)")
-            member = {"adapter": "manifest", "manifest": str(Path(args.manifest).expanduser().resolve())}
+            if not manifests:
+                raise SystemExit("each --adapter manifest needs its own --manifest (path to sbom-manifest.yaml)")
+            member = {"adapter": "manifest", "manifest": str(Path(manifests.pop(0)).expanduser().resolve())}
         else:
             search = [path.parent / "adapters", adapters.bundled_dir()]
             definition = adapters.find(kind, search)
@@ -278,9 +279,57 @@ def cmd_ui(args):
         webbrowser.open(url)
 
 
+def print_public_identity(tls_cert: str, signing_key: str, pem: bool):
+    cert = pki.describe_cert(tls_cert)
+    print("TLS certificate (identifies the site on the connection; both sides must present one)")
+    print(f"  subject            {cert['subject']}" + ("   (self-signed, no certificate authority)" if cert["self_signed"] else ""))
+    print(f"  valid for names    {', '.join(cert['names'])}")
+    print(f"  valid              {cert['not_before']} to {cert['not_after']}")
+    print(f"  public key         {cert['public_key']}, signed with {cert['signature']}")
+    print(f"  serial             {cert['serial']}")
+    print(f"  sha256 fingerprint {cert['sha256']}")
+    key = pki.describe_signing_key(signing_key)
+    print("Signing key (signs every SBOM the site sends; separate from the TLS key)")
+    print(f"  algorithm          {key['algorithm']}")
+    print(f"  public key         {key['public_key_hex']}")
+    if pem:
+        print("\n" + tls_cert.strip() + "\n\n" + signing_key.strip())
+
+
+def cmd_identity(args):
+    cfg = config.load(args.config)
+    state = config.state_dir(cfg)
+    ident = pki.identity_dir(state)
+    if not pki.has_identity(state):
+        raise SystemExit("This site has no identity yet. Create one with: smg init")
+    print(f"Site '{cfg['site']}'   identity in {ident}\n")
+    print("PUBLIC: what `smg peer export` puts in the peer file you give to other sites\n")
+    print_public_identity((ident / "tls.crt").read_text(), (ident / "signing.pub").read_text(), args.pem or args.private)
+    print(f"\nPRIVATE: never leaves this machine, never in a peer file (files readable by you only)\n")
+    for file, purpose in (("tls.key", "proves this site owns the certificate above"),
+                          ("signing.key", "produces the signatures on outgoing SBOMs")):
+        print(f"  {ident / file}   {purpose}")
+    if args.private:
+        print("\nShown because you passed --private. Anyone who copies the text below can pose as this site.\n"
+              "After showing it outside a demonstration, replace it: smg init --force --new-identity\n")
+        for file in ("tls.key", "signing.key"):
+            print(f"# {file}\n{(ident / file).read_text().strip()}\n")
+    else:
+        print("\n  (print them with --private; do that only for a demonstration)")
+
+
 def cmd_peer(args):
     cfg = config.load(args.config)
     state = config.state_dir(cfg)
+    if args.peer_cmd == "show":
+        peer = pki.load_peers(state).get(args.name)
+        if not peer:
+            raise SystemExit(f"No peer '{args.name}'. See: smg peer list")
+        print(f"Peer '{peer['name']}'   reached at {peer.get('url') or '(no URL: it can call us, we cannot call it)'}")
+        print(f"May request from this site: {', '.join(peer['scopes'])}\n")
+        print("What this site holds about the peer (public material only; its private keys stay with it)\n")
+        print_public_identity(peer["tls_cert"], peer["signing_key"], args.pem)
+        return
     if args.peer_cmd == "export":
         text = json.dumps(pki.own_peer_file(state, cfg["site"], cfg["federation"]["public_url"]), indent=2)
         if args.output:
@@ -443,7 +492,8 @@ def main(argv=None):
     p.add_argument("--build-dir", help="yocto: the build directory")
     p.add_argument("--machine", help="yocto: MACHINE (found automatically if there is only one)")
     p.add_argument("--image", help="yocto: image name, e.g. core-image-minimal")
-    p.add_argument("--manifest", help="manifest: path to sbom-manifest.yaml")
+    p.add_argument("--manifest", action="append",
+                   help="manifest: path to sbom-manifest.yaml (repeat, once for each --adapter manifest)")
     p.add_argument("--name", help="name for this build environment")
     p.add_argument("--san", action="append", help="host name or IP peers use to reach this site (repeatable)")
     p.add_argument("--public-url", help="URL peers use to reach this site's federation listener")
@@ -497,6 +547,11 @@ def main(argv=None):
     p.add_argument("--no-browser", action="store_true")
     p.set_defaults(fn=cmd_ui)
 
+    p = sub.add_parser("identity", help="show this site's certificate and keys")
+    p.add_argument("--pem", action="store_true", help="also print the public PEM text")
+    p.add_argument("--private", action="store_true", help="also print the private keys (demonstrations only)")
+    p.set_defaults(fn=cmd_identity)
+
     p = sub.add_parser("peer", help="manage trusted peer sites")
     ps = p.add_subparsers(dest="peer_cmd", required=True)
     x = ps.add_parser("export", help="write this site's peer file")
@@ -506,6 +561,9 @@ def main(argv=None):
     x.add_argument("--scope", action="append", help="what the peer may request: sbom, build-details (default sbom)")
     x.add_argument("--url", help="override the URL in the peer file (e.g. an SSH tunnel on localhost)")
     ps.add_parser("list")
+    x = ps.add_parser("show", help="the certificate and signing key held for a peer")
+    x.add_argument("name")
+    x.add_argument("--pem", action="store_true", help="also print the PEM text")
     x = ps.add_parser("remove")
     x.add_argument("name")
     p.set_defaults(fn=cmd_peer)

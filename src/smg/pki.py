@@ -121,3 +121,28 @@ def verify(signing_key_pem: str, body: bytes, signature_b64: str) -> bool:
         return True
     except (InvalidSignature, ValueError, TypeError):
         return False
+
+
+def describe_cert(cert_pem: str) -> dict:
+    """The fields of a certificate a person checks when deciding whether to trust it."""
+    cert = x509.load_pem_x509_certificate(cert_pem.encode())
+    try:
+        sans = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        names = [str(n.value) for n in sans]
+    except x509.ExtensionNotFound:
+        names = []
+    key = cert.public_key()
+    kind = f"EC {key.curve.name}" if isinstance(key, ec.EllipticCurvePublicKey) else type(key).__name__
+    return {"subject": cert.subject.rfc4514_string(), "issuer": cert.issuer.rfc4514_string(),
+            "self_signed": cert.subject == cert.issuer, "names": names,
+            "not_before": cert.not_valid_before_utc.strftime("%Y-%m-%d"),
+            "not_after": cert.not_valid_after_utc.strftime("%Y-%m-%d"),
+            "serial": format(cert.serial_number, "x"), "public_key": kind,
+            "signature": cert.signature_hash_algorithm.name if cert.signature_hash_algorithm else "",
+            "sha256": cert_fingerprint(cert_pem)}
+
+
+def describe_signing_key(public_pem: str) -> dict:
+    key = serialization.load_pem_public_key(public_pem.encode())
+    raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    return {"algorithm": "Ed25519", "public_key_hex": raw.hex(), "sha256": hashlib.sha256(raw).hexdigest()}
