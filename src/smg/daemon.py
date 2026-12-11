@@ -25,6 +25,12 @@ class Daemon:
         self._deferred: dict[str, float] = {}  # collector -> when removals started being held back
         self._deferral_logged: dict[str, float] = {}
         self.stop = threading.Event()
+        # A collector that was renamed or taken out of the configuration leaves the graph.
+        names = {c.name for c in self.collectors}
+        for source in self.store.sources(("build", "operating")):
+            if self.store.meta[source]["collector"] not in names:
+                self.store.remove(source)
+                self.log(f"change  {source}  collector no longer configured, removed from the graph")
 
     @staticmethod
     def log(message: str):
