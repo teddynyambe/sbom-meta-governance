@@ -495,7 +495,9 @@ def test_sites_enrol_with_an_authority_and_find_each_other(build, tmp_path):
         enrollment.sync(cons_cfg)
         assert pki.load_peers(cons_state)["producer"]["scopes"] == ["sbom", "build-details"]
 
-        assert ca.revoke(authority, "consumer")
+        ca.new_token(authority, "never-joined")
+        assert ca.revoke(authority, "never-joined") == {"token_cancelled": True, "revoked": False}
+        assert ca.revoke(authority, "consumer") == {"token_cancelled": False, "revoked": True}
         assert producer.federation.sync_authority(force=True) == {"added": [], "removed": ["consumer"]}
         assert consumer.fetch_sbom("producer", "bash").status == "denied"
     finally:

@@ -123,7 +123,8 @@ docker compose -f ca/docker-compose.yml exec ca smg ca revoke kali
 docker compose -f ca/docker-compose.yml exec ca smg ca sites
 ```
 
-Each site drops the revoked site at its next directory check. From then on the revoked site's
+`revoke` also cancels a token the site has not used yet, so it un-enrols a site at either
+stage. Each site drops the revoked site at its next directory check. From then on the revoked site's
 requests are refused and its answers are not accepted.
 
 ## How trust is checked

@@ -251,14 +251,19 @@ def listing(directory: Path) -> dict:
             "sites": sorted(sites.values(), key=lambda s: s["name"])}
 
 
-def revoke(directory: Path, site: str) -> bool:
+def revoke(directory: Path, site: str) -> dict:
+    """Un-enrol a site: cancel a token it has not used yet and revoke its certificate."""
     with _lock:
+        tokens = _read_json(directory / "tokens.json")
+        cancelled = tokens.pop(site, None) is not None
+        if cancelled:
+            _write_json(directory / "tokens.json", tokens)
         sites = _read_json(directory / "sites.json")
-        if site not in sites or sites[site]["revoked"]:
-            return False
-        sites[site]["revoked"] = _stamp(_now())
-        _write_json(directory / "sites.json", sites)
-    return True
+        revoked = site in sites and not sites[site]["revoked"]
+        if revoked:
+            sites[site]["revoked"] = _stamp(_now())
+            _write_json(directory / "sites.json", sites)
+    return {"token_cancelled": cancelled, "revoked": revoked}
 
 
 # -- the HTTPS service -----------------------------------------------------------------------
@@ -365,19 +370,23 @@ def _watch(server: _Server):
         sites = _read_json(server.directory / "sites.json")
         return ({n: t["sha256"] for n, t in tokens.items()}, {n for n, s in sites.items() if s["revoked"]})
     tokens, revoked = state()
+    enrolled_before = set(_read_json(server.directory / "sites.json"))
     while not server.stopping.wait(1.0):
         try:
             now_tokens, now_revoked = state()
         except (OSError, ValueError):
             continue                                       # a file is being rewritten; look again
         enrolled = set(_read_json(server.directory / "sites.json"))
+        for name in set(tokens) - set(now_tokens) - enrolled_before:
+            if name not in enrolled:
+                server.log(f"CANCELLED the operator cancelled the unused enrolment token for site '{name}'")
         for name, digest in now_tokens.items():
             if tokens.get(name) != digest:
                 server.log(f"TOKEN     the operator created an enrolment token for site '{name}' "
                            f"(one use, {TOKEN_HOURS} hours)" + (" - a renewal" if name in enrolled else ""))
         for name in now_revoked - revoked:
             server.log(f"REVOKED   the operator revoked site '{name}'; other sites drop it at their next directory check")
-        tokens, revoked = now_tokens, now_revoked
+        tokens, revoked, enrolled_before = now_tokens, now_revoked, enrolled
 
 
 def make_server(directory: Path, host: str, port: int, log=print) -> _Server:

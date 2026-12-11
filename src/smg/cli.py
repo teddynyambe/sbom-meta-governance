@@ -358,8 +358,13 @@ def cmd_ca(args):
                     r["sha256"][:16]] for r in rows],
                   ["site", "address", "subject", "issued", "valid until", "revoked", "certificate"])
         elif args.ca_cmd == "revoke":
-            print(f"Revoked '{args.site}'. Sites drop it at their next directory check."
-                  if ca.revoke(directory, args.site) else f"'{args.site}' is not an enrolled, unrevoked site")
+            done = ca.revoke(directory, args.site)
+            if done["token_cancelled"]:
+                print(f"Cancelled the unused enrolment token for '{args.site}'.")
+            if done["revoked"]:
+                print(f"Revoked the certificate of '{args.site}'. Sites drop it at their next directory check.")
+            if not any(done.values()):
+                print(f"'{args.site}' has no unused token and is not an enrolled, unrevoked site")
         elif args.ca_cmd == "root":
             info = ca.root_info(directory)
             print(f"Authority '{info['name']}', root valid until {info['not_after']}\nsha256 fingerprint {info['sha256']}")
@@ -704,7 +709,7 @@ def main(argv=None):
     x = authority("token", "authority: allow one site to enrol (one-time token)")
     x.add_argument("site")
     authority("sites", "authority: the directory of enrolled sites")
-    x = authority("revoke", "authority: remove a site from the federation")
+    x = authority("revoke", "authority: un-enrol a site (cancel its unused token, revoke its certificate)")
     x.add_argument("site")
     x = authority("root", "authority: the root certificate's fingerprint")
     x.add_argument("--pem", action="store_true")
