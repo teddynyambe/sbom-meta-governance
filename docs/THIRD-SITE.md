@@ -78,6 +78,10 @@ in Site C's certificate. If Site C's address changes, only this line changes.
 
 Trust is pairwise: each pair of sites exchanges peer files once.
 
+If the federation has a certificate authority ([CA.md](CA.md)), skip the exchange: get a token
+from the authority's operator and run `smg ca join <authority> --token ... --san kali.demo`.
+The other sites then appear as peers by themselves, and Site C appears in theirs.
+
 **Site C and Site B** (so Site B can query Site C):
 
 ```bash

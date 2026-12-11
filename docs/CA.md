@@ -71,7 +71,8 @@ What happens:
    site the token was made for, signs a certificate valid for one year and lists the site.
 4. The site installs the certificate and the root, and copies the directory into its peers.
 
-The running daemon notices the new certificate; no restart is needed. Check with:
+The running daemon notices the new certificate; no restart is needed (a daemon started before
+upgrading to v0.4.0 must be restarted once). Check with:
 
 ```bash
 smg ca status          # authority, this site's certificate, peers and how each is trusted
