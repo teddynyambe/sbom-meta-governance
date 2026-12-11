@@ -413,7 +413,11 @@ def cmd_ca(args):
             own = pki.describe_cert((pki.identity_dir(state) / "tls.crt").read_text())
             print(f"Authority   {conf['url']}\n  root      {root['subject']}, valid until {root['not_after']}\n"
                   f"  sha256    {root['sha256']}")
-            print(f"This site   {own['subject']}\n  issued by {own['issuer']}, valid until {own['not_after']}")
+            print(f"This site   {own['subject']}\n  issued by {own['issuer']}, dates {own['not_before']} to {own['not_after']}")
+            now = enrollment.standing(cfg)
+            label = {"valid": "VALID", "revoked": "REVOKED", "superseded": "SUPERSEDED", "not_listed": "NOT LISTED",
+                     "expired": "EXPIRED", "unknown": "UNKNOWN"}[now["state"]]
+            print(f"  standing  {label}: {now['detail']}")
             peers = pki.load_peers(state)
             table([[p["name"], "authority" if p.get("ca") else "added by hand", p.get("url", ""),
                     ", ".join(p["scopes"]), p["fingerprint"][:16]] for p in peers.values()],

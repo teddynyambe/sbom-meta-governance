@@ -135,6 +135,37 @@ def join(cfg: dict, url: str, token: str, root: dict, names: list[str], fields: 
     return issued
 
 
+def standing(cfg: dict) -> dict:
+    """Ask the authority, now, how this site's certificate stands.
+
+    A certificate file cannot show a revocation: its dates never change. Whether the
+    federation still accepts it is recorded in the authority's directory, so that is asked.
+    Returns {"state": "valid" | "revoked" | "superseded" | "not_listed" | "expired" | "unknown", "detail": str}.
+    """
+    state = Path(cfg["state_dir"])
+    conf = cfg["federation"].get("ca") or {}
+    ident = pki.identity_dir(state)
+    own = (ident / "tls.crt").read_text()
+    try:
+        check_issued(own, root_path(state).read_text(), cfg["site"])
+    except EnrollmentError as err:
+        return {"state": "expired" if "not valid today" in str(err) else "unknown", "detail": str(err)}
+    try:
+        doc = request(conf["url"], "/ca/v1/sites", root_path(state).read_text(),
+                      timeout=float(cfg["federation"]["timeout"]), identity=ident)
+    except EnrollmentError as err:
+        return {"state": "unknown", "detail": f"the authority could not be asked: {err}"}
+    entry = next((s for s in doc.get("sites", []) if s.get("name") == cfg["site"]), None)
+    if entry is None:
+        return {"state": "not_listed", "detail": "the authority's directory does not list this site"}
+    if entry.get("revoked"):
+        return {"state": "revoked", "detail": f"revoked by the authority on {entry['revoked']}; "
+                                              "other sites refuse this site's requests and answers"}
+    if entry.get("sha256") != pki.cert_fingerprint(own):
+        return {"state": "superseded", "detail": "the directory lists a newer certificate for this site name"}
+    return {"state": "valid", "detail": "signed by the root, in date and listed in the authority's directory"}
+
+
 def sync(cfg: dict, log=print) -> dict:
     """Copy the authority's directory into the peer list. Returns {"added": [...], "removed": [...]}.
 
@@ -156,6 +187,8 @@ def sync(cfg: dict, log=print) -> dict:
     added, removed, listed = [], [], set()
     for site in doc.get("sites", []):
         name = site.get("name")
+        if name == cfg["site"] and site.get("revoked"):
+            log(f"authority directory: THIS SITE was revoked on {site['revoked']}; peers will refuse it")
         if not name or name == cfg["site"] or site.get("revoked"):
             continue
         try:

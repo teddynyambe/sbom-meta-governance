@@ -124,7 +124,20 @@ docker compose -f ca/docker-compose.yml exec ca smg ca sites
 ```
 
 `revoke` also cancels a token the site has not used yet, so it un-enrols a site at either
-stage. Each site drops the revoked site at its next directory check. From then on the revoked site's
+stage. Each site drops the revoked site at its next directory check.
+
+The revoked site's own certificate file does not change: its dates are fixed when it is
+signed, so they still read as in date. Whether the federation accepts a certificate is
+recorded in the directory, and `smg ca status` asks it:
+
+```
+This site   CN=kali
+  issued by CN=SBOM Governance CA, dates 2026-12-11 to 2027-12-11
+  standing  REVOKED: revoked by the authority on 2026-12-11T21:14:19Z; other sites refuse this site's requests and answers
+```
+
+The other values of `standing` are `VALID`, `SUPERSEDED` (a newer certificate was issued for
+the name), `NOT LISTED`, `EXPIRED` and `UNKNOWN` (the authority could not be reached). From then on the revoked site's
 requests are refused and its answers are not accepted.
 
 ## How trust is checked
