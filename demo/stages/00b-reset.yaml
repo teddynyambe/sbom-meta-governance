@@ -1,0 +1,26 @@
+title: "Stage 0b: reset - remove the system from all three sites, for a clean installation"
+confirm: |
+  This removes, on the Mac, Daily-Server and Kali-Demo: the smg service, its configuration,
+  each site's identity and knowledge graph, the checkouts in the home directory, and the
+  installed demo applications. On Daily-Server it also removes the certificate authority and
+  its root key, so every site has to enrol again under a new root. The Yocto build is kept.
+steps:
+  - {pane: Mac, note: "Mac: stop the service, remove configuration, identity, graph and checkouts"}
+  - {pane: Mac, run: "launchctl bootout gui/$(id -u)/edu.colostate.systemscyber.smg 2>/dev/null; rm -f ~/Library/LaunchAgents/edu.colostate.systemscyber.smg.plist; echo service removed", expect: "service removed"}
+  - {pane: Mac, run: "rm -rf ~/.config/smg ~/.local/share/smg ~/.local/bin/ota-agent ~/.local/share/ota-agent"}
+  - {pane: Mac, run: "rm -rf ~/sbom-meta-governance ~/sbom-meta-governance-ui ~/sbom-governance-demo-build"}
+  - {pane: Mac, run: "ls -d ~/.config/smg ~/sbom-meta-governance 2>&1; echo checked", expect: "No such file"}
+
+  - {pane: Kali-Demo, note: "Kali-Demo: the same"}
+  - {pane: Kali-Demo, run: "systemctl --user disable --now smg 2>/dev/null; rm -f ~/.config/systemd/user/smg.service; systemctl --user daemon-reload; echo service removed", expect: "service removed"}
+  - {pane: Kali-Demo, run: "rm -rf ~/.config/smg ~/.local/share/smg ~/.local/bin/telematics-agent ~/.local/lib/libj1939dec.so ~/.local/share/telematics-agent ~/.local/share/libj1939dec"}
+  - {pane: Kali-Demo, run: "rm -rf ~/sbom-meta-governance ~/sbom-meta-governance-ui ~/sbom-governance-demo-build"}
+  - {pane: Kali-Demo, run: "ls -d ~/.config/smg ~/sbom-meta-governance 2>&1; echo checked", expect: "No such file"}
+
+  - {pane: Daily-Server, note: "Daily-Server: the same, and the certificate authority with its root key"}
+  - {pane: Daily-Server, run: "systemctl --user disable --now smg 2>/dev/null; rm -f ~/.config/systemd/user/smg.service; systemctl --user daemon-reload; echo service removed", expect: "service removed"}
+  - {pane: Daily-Server, run: "[ -f ~/sbom-meta-governance/ca/docker-compose.yml ] && docker compose -f ~/sbom-meta-governance/ca/docker-compose.yml down -v; echo authority removed", expect: "authority removed", timeout: 120}
+  - {pane: Daily-Server, run: "rm -rf ~/.config/smg ~/.local/share/smg ~/sbom-meta-governance ~/sbom-meta-governance-ui"}
+  - {pane: Daily-Server, run: "ls -d ~/.config/smg ~/sbom-meta-governance 2>&1; docker ps | grep -c ca-ca; echo checked", expect: "No such file"}
+  - {pane: Daily-Server, note: "The Yocto build is kept. It must be at its baseline: no PREFERRED_VERSION_bash line"}
+  - {pane: Daily-Server, run: "grep -c PREFERRED_VERSION_bash ~/uthp-dev/Yocto/build/conf/local.conf; echo counted", expect: "(?m)^0$"}

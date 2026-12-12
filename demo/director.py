@@ -1,0 +1,391 @@
+"""Demo director: types the demonstration's commands into tmux panes, one pane per site.
+
+    demo/director layout                 create the tmux session with one named pane per site
+    demo/director check                  can every pane be reached, and is it at a prompt?
+    demo/director list                   the stage files
+    demo/director run 01                 run a stage step by step (Enter runs the next step)
+    demo/director run 01 --auto          run a stage without stopping, for recording
+    demo/director run 01 --from 4        start at step 4
+    demo/director vars                   values captured so far (tokens, fingerprints)
+    demo/director close                  end the tmux session
+
+Watch (and record) the panes in another terminal window:  tmux attach -t smg-demo
+
+Every pane is a real shell that stays open: the Mac's is local, the others are ssh sessions.
+The director types a command, waits for the shell's prompt to come back, and checks the
+output against the text the step expects. A step that fails stops the run.
+
+A stage is a YAML file in demo/stages/:
+
+    title: "Stage 1: installation"
+    confirm: "text"                # optional: ask before running (for destructive stages)
+    steps:
+      - note: "Clone the repository"        # typed into the pane as a comment
+        pane: Mac
+      - pane: Mac
+        run: git clone {{repo}}/sbom-meta-governance.git
+        expect: "Cloning into"              # regular expression the output must contain
+        timeout: 120                        # seconds to wait for the prompt (default 60)
+        hold: 3                             # seconds to leave the result on screen (--auto)
+        capture: {token: "token: (\\S+)"}   # keep part of the output as {{token}}
+        fail_ok: true                       # the command is expected to exit non-zero
+        background: true                    # do not wait for a prompt (a log that keeps running)
+        retry: {every: 10, times: 12}       # run again until `expect` matches
+      - pane: CA-Log
+        keys: C-c                           # press keys instead of typing a command
+      - pause: "Click Adopt in the browser" # wait for Enter, also with --auto
+      - say: "shown only in the director's own window"
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+STATE = HERE / ".state.json"
+PROMPT_END = "$"
+
+
+class Stop(Exception):
+    pass
+
+
+def tmux(*args: str, check: bool = True) -> str:
+    done = subprocess.run(["tmux", *args], capture_output=True, text=True)
+    if check and done.returncode != 0:
+        raise Stop(f"tmux {' '.join(args[:3])}...: {done.stderr.strip()}")
+    return done.stdout
+
+
+def load_hosts() -> dict:
+    path = HERE / "hosts.yaml"
+    if not path.exists():
+        raise Stop(f"{path} is missing. Copy demo/hosts.example.yaml to demo/hosts.yaml and edit it.")
+    return yaml.safe_load(path.read_text())
+
+
+def load_vars(hosts: dict) -> dict:
+    values = {k: str(v) for k, v in (hosts.get("vars") or {}).items()}
+    if STATE.exists():
+        values.update(json.loads(STATE.read_text()))
+    return values
+
+
+def save_var(name: str, value: str) -> None:
+    saved = json.loads(STATE.read_text()) if STATE.exists() else {}
+    saved[name] = value
+    STATE.write_text(json.dumps(saved, indent=2) + "\n")
+
+
+def fill(text: str, values: dict) -> str:
+    def one(match):
+        name = match.group(1)
+        if name not in values:
+            raise Stop(f"{{{{{name}}}}} has no value yet. It is captured by an earlier step, "
+                       f"or set under vars: in demo/hosts.yaml.")
+        return values[name]
+    return re.sub(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}", one, text)
+
+
+# ---------------------------------------------------------------- panes
+
+def panes(session: str) -> dict[str, str]:
+    """{pane name: tmux pane id} for the session's named panes."""
+    out = tmux("list-panes", "-s", "-t", session, "-F", "#{pane_id}\t#{@name}", check=False)
+    return {name: pane for pane, _, name in (line.partition("\t") for line in out.splitlines()) if name}
+
+
+def screen(pane: str) -> str:
+    return tmux("capture-pane", "-p", "-J", "-t", pane, "-S", "-3000")
+
+
+def prompt_state(name: str, text: str):
+    """None while a command is running, otherwise the exit status the prompt shows (0 if none)."""
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return None
+    match = re.match(rf"^(?:\[exit (\d+)\] )?{re.escape(name)} .*\{PROMPT_END}$", lines[-1])
+    if not match:
+        return None
+    return int(match.group(1) or 0)
+
+
+def wait_prompt(name: str, pane: str, timeout: float):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = prompt_state(name, screen(pane))
+        if status is not None:
+            return status
+        time.sleep(0.4)
+    return None
+
+
+def type_into(pane: str, text: str, delay: float) -> None:
+    # One character at a time. tmux reads an argument that is just ";" as its own command
+    # separator, even with -l, so a semicolon is sent escaped.
+    for char in text:
+        tmux("send-keys", "-t", pane, "-l", "--", "\\;" if char == ";" else char)
+        if delay > 0:
+            time.sleep(delay)
+    tmux("send-keys", "-t", pane, "Enter")
+
+
+def output_since(text: str, command: str) -> str:
+    """The part of the pane's text that follows the last time `command` was typed."""
+    key = command.splitlines()[0][:48]
+    at = text.rfind(key)
+    return text[at:] if at >= 0 else text
+
+
+def shell_setup(name: str) -> str:
+    # A plain, identical prompt in every pane: "<pane name> <directory> $". A failed command
+    # puts "[exit N]" in front of the next prompt, which is how the director notices.
+    return ("export BASH_SILENCE_DEPRECATION_WARNING=1; PROMPT_COMMAND='_e=$?'; "
+            "PS1='$([ $_e -ne 0 ] && echo \"[exit $_e] \")\\[\\e[1;32m\\]" + name +
+            "\\[\\e[0m\\] \\w \\$ '; cd; clear")
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_layout(args, hosts) -> None:
+    session = hosts.get("session", "smg-demo")
+    if subprocess.run(["tmux", "has-session", "-t", session], capture_output=True).returncode == 0:
+        raise Stop(f"The tmux session '{session}' already exists. Attach to it with: tmux attach -t {session}\n"
+                   f"To start again: demo/director close")
+    conf = hosts["panes"]
+    order = list(conf)
+
+    def start(name: str) -> str:
+        ssh = (conf[name] or {}).get("ssh")
+        shell = "bash --norc --noprofile"
+        return f"ssh -t {ssh} {shell}" if ssh else f"env BASH_SILENCE_DEPRECATION_WARNING=1 {shell}"
+
+    top = hosts.get("top", order[:-1])
+    bottom = hosts.get("bottom", order[-1])
+    ids = {}
+    first = top[0]
+    ids[first] = tmux("new-session", "-d", "-s", session, "-x", "240", "-y", "64", "-c", str(Path.home()),
+                      "-P", "-F", "#{pane_id}", start(first)).strip()
+    tmux("set-option", "-t", session, "status", "off")
+    tmux("set-option", "-t", session, "default-terminal", "screen-256color", check=False)
+    tmux("set-option", "-w", "-t", session, "remain-on-exit", "on")
+    tmux("set-option", "-w", "-t", session, "pane-border-status", "top")
+    tmux("set-option", "-w", "-t", session, "pane-border-format", " #{@name} ")
+    tmux("set-option", "-w", "-t", session, "pane-border-style", "fg=colour244")
+    tmux("set-option", "-w", "-t", session, "pane-active-border-style", "fg=colour244")
+    ids[bottom] = tmux("split-window", "-v", "-l", "45%", "-t", ids[first], "-c", str(Path.home()),
+                       "-P", "-F", "#{pane_id}", start(bottom)).strip()
+    previous = first
+    for name in top[1:]:
+        ids[name] = tmux("split-window", "-h", "-t", ids[previous], "-c", str(Path.home()),
+                         "-P", "-F", "#{pane_id}", start(name)).strip()
+        previous = name
+    for name in top[:-1]:
+        tmux("resize-pane", "-t", ids[name], "-x", str(240 // len(top)))
+    for name, pane in ids.items():
+        tmux("set-option", "-p", "-t", pane, "@name", name)
+    time.sleep(1.0)
+    failed = []
+    for name, pane in ids.items():
+        tmux("send-keys", "-t", pane, "-l", "--", shell_setup(name))
+        tmux("send-keys", "-t", pane, "Enter")
+    for name, pane in ids.items():
+        ok = wait_prompt(name, pane, 25) is not None
+        print(f"  {'ready ' if ok else 'FAILED'}  {name}")
+        if not ok:
+            failed.append(name)
+    print(f"\nWatch the panes in another window:  tmux attach -t {session}")
+    if failed:
+        raise Stop("No prompt in: " + ", ".join(failed) + ". Attach and look at the pane. The usual causes: "
+                   "the ssh key is not loaded (ssh-add), the host does not accept the key (ssh-copy-id), "
+                   "or the host is unknown (log in once by hand).")
+
+
+def cmd_check(args, hosts) -> None:
+    session = hosts.get("session", "smg-demo")
+    found = panes(session)
+    if not found:
+        raise Stop(f"No tmux session '{session}'. Create it with: demo/director layout")
+    bad = 0
+    for name in hosts["panes"]:
+        if name not in found:
+            print(f"  MISSING  {name}")
+            bad += 1
+            continue
+        status = prompt_state(name, screen(found[name]))
+        print(f"  {'ready  ' if status is not None else 'BUSY   '}  {name}" +
+              ("" if status is not None else "   (a command is running, or the shell has gone)"))
+        bad += status is None
+    if bad:
+        raise Stop("Not every pane is ready.")
+
+
+def stage_file(which: str) -> Path:
+    files = sorted((HERE / "stages").glob("*.yaml"))
+    matches = [f for f in files if f.name == which or f.stem == which or f.name.startswith(which)]
+    if len(matches) != 1:
+        raise Stop(f"'{which}' names {len(matches)} stage files. See: demo/director list")
+    return matches[0]
+
+
+def cmd_list(args, hosts) -> None:
+    for path in sorted((HERE / "stages").glob("*.yaml")):
+        stage = yaml.safe_load(path.read_text())
+        print(f"  {path.stem:28} {stage.get('title', '')}   ({len(stage.get('steps') or [])} steps)")
+
+
+def describe(step: dict) -> str:
+    if "run" in step:
+        return f"[{step['pane']}] $ {step['run']}"
+    if "note" in step:
+        return f"[{step['pane']}] # {step['note']}"
+    if "keys" in step:
+        return f"[{step['pane']}] keys {step['keys']}"
+    if "pause" in step:
+        return f"PAUSE: {step['pause']}"
+    return f"-- {step.get('say', '')}"
+
+
+def run_step(step: dict, found: dict, values: dict, args) -> None:
+    if "say" in step or "pause" in step:
+        return
+    name = step["pane"]
+    if name not in found:
+        raise Stop(f"There is no pane named '{name}'.")
+    pane = found[name]
+    if "keys" in step:
+        tmux("send-keys", "-t", pane, *str(step["keys"]).split())
+        time.sleep(float(step.get("hold", 1)))
+        return
+    if prompt_state(name, screen(pane)) is None:
+        raise Stop(f"Pane '{name}' is not at a prompt. A command is still running there.")
+    if "note" in step:
+        type_into(pane, "# " + fill(step["note"], values), args.type_delay)
+        wait_prompt(name, pane, 10)
+        return
+
+    command = fill(step["run"], values)
+    expect = fill(step["expect"], values) if step.get("expect") else None
+    retry = step.get("retry") or {}
+    attempts = int(retry.get("times", 1))
+    for attempt in range(1, attempts + 1):
+        type_into(pane, command, args.type_delay)
+        time.sleep(0.5)
+        timeout = float(step.get("timeout", 60))
+        if step.get("background"):
+            deadline = time.monotonic() + timeout
+            output = output_since(screen(pane), command)
+            while expect and not re.search(expect, output) and time.monotonic() < deadline:
+                time.sleep(0.5)
+                output = output_since(screen(pane), command)
+            status = 0
+        else:
+            status = wait_prompt(name, pane, timeout)
+            if status is None:
+                raise Stop(f"No prompt after {timeout:.0f} s. The command is still running in pane '{name}'.")
+            output = output_since(screen(pane), command)
+        matched = not expect or re.search(expect, output)
+        if matched or attempt == attempts:
+            break
+        print(f"      not yet (attempt {attempt} of {attempts}); again in {retry.get('every', 10)} s")
+        time.sleep(float(retry.get("every", 10)))
+    if status != 0 and not step.get("fail_ok"):
+        raise Stop(f"The command exited with status {status}.")
+    if step.get("fail_ok") and status == 0 and step.get("fail_ok") != "maybe":
+        raise Stop("The command was expected to fail and did not.")
+    if not matched:
+        raise Stop(f"The output does not contain what this step expects: {expect}")
+    for var, pattern in (step.get("capture") or {}).items():
+        hits = re.findall(pattern, output)
+        if not hits:
+            raise Stop(f"Nothing in the output matches the pattern for {{{{{var}}}}}: {pattern}")
+        value = hits[-1] if isinstance(hits[-1], str) else hits[-1][0]
+        values[var] = value
+        save_var(var, value)
+        print(f"      captured {var} = {value}")
+
+
+def cmd_run(args, hosts) -> None:
+    session = hosts.get("session", "smg-demo")
+    found = panes(session)
+    if not found:
+        raise Stop(f"No tmux session '{session}'. Create it with: demo/director layout")
+    path = stage_file(args.stage)
+    stage = yaml.safe_load(path.read_text())
+    steps = stage.get("steps") or []
+    values = load_vars(hosts)
+    print(f"\n{stage.get('title', path.stem)}   ({len(steps)} steps, {'automatic' if args.auto else 'manual'})\n")
+    if stage.get("confirm"):
+        print(stage["confirm"])
+        if input("Type yes to continue: ").strip().lower() != "yes":
+            raise Stop("Not confirmed.")
+    for number, step in enumerate(steps, 1):
+        if number < args.start:
+            continue
+        print(f"{number:3}/{len(steps)}  {describe(step)}")
+        if "pause" in step:
+            input("      press Enter when done ")
+            continue
+        if "say" in step:
+            continue
+        if not args.auto:
+            answer = input("      Enter = run, s = skip, q = quit: ").strip().lower()
+            if answer == "q":
+                raise Stop(f"Stopped before step {number}. Continue with: --from {number}")
+            if answer == "s":
+                continue
+        try:
+            run_step(step, found, values, args)
+        except Stop as problem:
+            raise Stop(f"Step {number} failed: {problem}\n"
+                       f"Fix it, then continue with: demo/director run {path.stem} --from {number}")
+        print("      ok")
+        if args.auto:
+            time.sleep(float(step.get("hold", args.hold)))
+    print(f"\n{stage.get('title', path.stem)}: all steps passed.")
+
+
+def cmd_vars(args, hosts) -> None:
+    for name, value in sorted(load_vars(hosts).items()):
+        print(f"  {name:20} {value}")
+
+
+def cmd_close(args, hosts) -> None:
+    tmux("kill-session", "-t", hosts.get("session", "smg-demo"), check=False)
+    print("Session closed.")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="demo/director", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("layout").set_defaults(func=cmd_layout)
+    sub.add_parser("check").set_defaults(func=cmd_check)
+    sub.add_parser("list").set_defaults(func=cmd_list)
+    sub.add_parser("vars").set_defaults(func=cmd_vars)
+    sub.add_parser("close").set_defaults(func=cmd_close)
+    run = sub.add_parser("run")
+    run.add_argument("stage", help="a stage file's name or its leading number, e.g. 01")
+    run.add_argument("--auto", action="store_true", help="do not stop between steps")
+    run.add_argument("--from", dest="start", type=int, default=1, metavar="N", help="start at step N")
+    run.add_argument("--hold", type=float, default=2.0, help="seconds between steps with --auto (default 2)")
+    run.add_argument("--type-delay", type=float, default=0.02,
+                     help="seconds between typed characters (default 0.02; 0 types at once)")
+    run.set_defaults(func=cmd_run)
+    args = parser.parse_args()
+    try:
+        args.func(args, load_hosts())
+    except Stop as problem:
+        sys.exit(f"\n{problem}")
+    except KeyboardInterrupt:
+        sys.exit("\nInterrupted. The panes are left as they are.")
+
+
+if __name__ == "__main__":
+    main()

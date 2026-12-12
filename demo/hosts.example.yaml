@@ -1,0 +1,19 @@
+# Copy to demo/hosts.yaml (which git ignores) and edit.
+session: smg-demo
+
+# One pane per entry. A pane without "ssh" is a shell on this machine. "ssh" is anything the
+# ssh command accepts: an alias from ~/.ssh/config, or user@host. Logging in must work
+# without a password prompt.
+panes:
+  Mac: {}
+  Daily-Server: {ssh: build-server}
+  CA-Log: {ssh: build-server}
+  Kali-Demo: {ssh: user@kali.example.org}
+
+# Layout: these panes side by side on top, and one wide pane below.
+top: [Mac, Daily-Server, CA-Log]
+bottom: Kali-Demo
+
+# Values the stage files use as {{name}}.
+vars:
+  repo: https://github.com/teddynyambe

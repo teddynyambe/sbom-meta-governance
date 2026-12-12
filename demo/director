@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs the demo director with the checkout's own Python environment (it needs PyYAML).
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -x "$here/../.venv/bin/python" ]; then
+    exec "$here/../.venv/bin/python" "$here/director.py" "$@"
+fi
+exec python3 "$here/director.py" "$@"
