@@ -9,7 +9,8 @@
     demo/director vars                   values captured so far (tokens, fingerprints)
     demo/director close                  end the tmux session
 
-Watch (and record) the panes in another terminal window:  tmux attach -t smg-demo
+Watch (and record) the panes in another terminal window:  tmux attach -r -t smg-demo
+(-r is read-only: a key pressed in that window cannot land in a pane.)
 
 Every pane is a real shell that stays open: the Mac's is local, the others are ssh sessions.
 The director types a command, waits for the shell's prompt to come back, and checks the
@@ -28,9 +29,14 @@ A stage is a YAML file in demo/stages/:
         timeout: 120                        # seconds to wait for the prompt (default 60)
         hold: 3                             # seconds to leave the result on screen (--auto)
         capture: {token: "token: (\\S+)"}   # keep part of the output as {{token}}
-        fail_ok: true                       # the command is expected to exit non-zero
+        fail_ok: true                       # the command is expected to exit non-zero (maybe: either)
         background: true                    # do not wait for a prompt (a log that keeps running)
         retry: {every: 10, times: 12}       # run again until `expect` matches
+      - panes: [Mac, Daily-Server, Kali-Demo]   # the same command typed in several panes at the same time
+        run: git --version
+      - together:                           # a different command in each pane, typed at the same time
+          - {pane: Mac, run: "make install", expect: "Installed"}
+          - {pane: Kali-Demo, run: "make install", expect: "Installed"}
       - pane: CA-Log
         keys: C-c                           # press keys instead of typing a command
       - pause: "Click Adopt in the browser" # wait for Enter, also with --auto
@@ -127,14 +133,37 @@ def wait_prompt(name: str, pane: str, timeout: float):
     return None
 
 
-def type_into(pane: str, text: str, delay: float) -> None:
-    # One character at a time. tmux reads an argument that is just ";" as its own command
-    # separator, even with -l, so a semicolon is sent escaped.
-    for char in text:
-        tmux("send-keys", "-t", pane, "-l", "--", "\\;" if char == ";" else char)
+def send_char(pane: str, char: str) -> None:
+    # tmux reads an argument that is just ";" as its own command separator, even with -l,
+    # so a semicolon is sent escaped.
+    tmux("send-keys", "-t", pane, "-l", "--", "\\;" if char == ";" else char)
+
+
+def type_together(jobs: list[tuple[str, str]], delay: float) -> None:
+    """Type each (pane, text) one character at a time, all panes advancing together, then
+    press Enter in all of them."""
+    for index in range(max(len(text) for _, text in jobs)):
+        for pane, text in jobs:
+            if index < len(text):
+                send_char(pane, text[index])
         if delay > 0:
             time.sleep(delay)
-    tmux("send-keys", "-t", pane, "Enter")
+    for pane, _ in jobs:
+        tmux("send-keys", "-t", pane, "Enter")
+
+
+def type_into(pane: str, text: str, delay: float) -> None:
+    type_together([(pane, text)], delay)
+
+
+def ready(name: str, pane: str) -> bool:
+    """Is the pane at an empty prompt? Text left on the prompt line (a stray key press in the
+    recorded window) is erased and the pane looked at again."""
+    if prompt_state(name, screen(pane)) is not None:
+        return True
+    tmux("send-keys", "-t", pane, "C-u")
+    time.sleep(0.3)
+    return prompt_state(name, screen(pane)) is not None
 
 
 def output_since(text: str, command: str) -> str:
@@ -201,7 +230,7 @@ def cmd_layout(args, hosts) -> None:
         print(f"  {'ready ' if ok else 'FAILED'}  {name}")
         if not ok:
             failed.append(name)
-    print(f"\nWatch the panes in another window:  tmux attach -t {session}")
+    print(f"\nWatch the panes in another window:  tmux attach -r -t {session}")
     if failed:
         raise Stop("No prompt in: " + ", ".join(failed) + ". Attach and look at the pane. The usual causes: "
                    "the ssh key is not loaded (ssh-add), the host does not accept the key (ssh-copy-id), "
@@ -241,13 +270,26 @@ def cmd_list(args, hosts) -> None:
         print(f"  {path.stem:28} {stage.get('title', '')}   ({len(stage.get('steps') or [])} steps)")
 
 
+def members(step: dict) -> list[dict]:
+    """The commands of a step, one per pane. `panes:` runs the same command in several
+    panes; `together:` runs a different command in each."""
+    if "together" in step:
+        return list(step["together"])
+    if "panes" in step:
+        return [{**{k: v for k, v in step.items() if k != "panes"}, "pane": name} for name in step["panes"]]
+    return [step]
+
+
 def describe(step: dict) -> str:
+    if "together" in step:
+        return "at the same time:\n" + "\n".join(f"        [{m['pane']}] $ {m['run']}" for m in step["together"])
+    where = ", ".join(step["panes"]) if "panes" in step else step.get("pane", "")
     if "run" in step:
-        return f"[{step['pane']}] $ {step['run']}"
+        return f"[{where}] $ {step['run']}"
     if "note" in step:
-        return f"[{step['pane']}] # {step['note']}"
+        return f"[{where}] # {step['note']}"
     if "keys" in step:
-        return f"[{step['pane']}] keys {step['keys']}"
+        return f"[{where}] keys {step['keys']}"
     if "pause" in step:
         return f"PAUSE: {step['pause']}"
     return f"-- {step.get('say', '')}"
@@ -256,60 +298,80 @@ def describe(step: dict) -> str:
 def run_step(step: dict, found: dict, values: dict, args) -> None:
     if "say" in step or "pause" in step:
         return
-    name = step["pane"]
-    if name not in found:
-        raise Stop(f"There is no pane named '{name}'.")
-    pane = found[name]
+    group = members(step)
+    for member in group:
+        if member["pane"] not in found:
+            raise Stop(f"There is no pane named '{member['pane']}'.")
     if "keys" in step:
-        tmux("send-keys", "-t", pane, *str(step["keys"]).split())
+        for member in group:
+            tmux("send-keys", "-t", found[member["pane"]], *str(step["keys"]).split())
         time.sleep(float(step.get("hold", 1)))
         return
-    if prompt_state(name, screen(pane)) is None:
-        raise Stop(f"Pane '{name}' is not at a prompt. A command is still running there.")
+    for member in group:
+        if not ready(member["pane"], found[member["pane"]]):
+            raise Stop(f"Pane '{member['pane']}' is not at a prompt. A command is still running there.")
     if "note" in step:
-        type_into(pane, "# " + fill(step["note"], values), args.type_delay)
-        wait_prompt(name, pane, 10)
+        type_together([(found[m["pane"]], "# " + fill(step["note"], values)) for m in group], args.type_delay)
+        for member in group:
+            wait_prompt(member["pane"], found[member["pane"]], 10)
         return
 
-    command = fill(step["run"], values)
-    expect = fill(step["expect"], values) if step.get("expect") else None
     retry = step.get("retry") or {}
     attempts = int(retry.get("times", 1))
     for attempt in range(1, attempts + 1):
-        type_into(pane, command, args.type_delay)
-        time.sleep(0.5)
-        timeout = float(step.get("timeout", 60))
-        if step.get("background"):
-            deadline = time.monotonic() + timeout
+        problems = run_once(group, found, values, args, last=attempt == attempts)
+        if not problems:
+            return
+        if attempt == attempts:
+            raise Stop("\n".join(problems))
+        print(f"      not yet (attempt {attempt} of {attempts}); again in {retry.get('every', 10)} s")
+        time.sleep(float(retry.get("every", 10)))
+
+
+def run_once(group: list[dict], found: dict, values: dict, args, last: bool) -> list[str]:
+    """Type every member's command at the same time and wait for all of them. Returns what
+    went wrong, one line for each pane; an empty list means every pane passed."""
+    commands = {m["pane"]: fill(m["run"], values) for m in group}
+    type_together([(found[m["pane"]], commands[m["pane"]]) for m in group], args.type_delay)
+    time.sleep(0.5)
+    started = time.monotonic()
+    problems = []
+    for member in group:
+        name, pane, command = member["pane"], found[member["pane"]], commands[member["pane"]]
+        label = f"[{name}] " if len(group) > 1 else ""
+        expect = fill(member["expect"], values) if member.get("expect") else None
+        remaining = max(1.0, float(member.get("timeout", 60)) - (time.monotonic() - started))
+        if member.get("background"):
+            deadline = time.monotonic() + remaining
             output = output_since(screen(pane), command)
             while expect and not re.search(expect, output) and time.monotonic() < deadline:
                 time.sleep(0.5)
                 output = output_since(screen(pane), command)
             status = 0
         else:
-            status = wait_prompt(name, pane, timeout)
+            status = wait_prompt(name, pane, remaining)
             if status is None:
-                raise Stop(f"No prompt after {timeout:.0f} s. The command is still running in pane '{name}'.")
+                raise Stop(f"{label}No prompt after {float(member.get('timeout', 60)):.0f} s. "
+                           f"The command is still running in pane '{name}'.")
             output = output_since(screen(pane), command)
-        matched = not expect or re.search(expect, output)
-        if matched or attempt == attempts:
-            break
-        print(f"      not yet (attempt {attempt} of {attempts}); again in {retry.get('every', 10)} s")
-        time.sleep(float(retry.get("every", 10)))
-    if status != 0 and not step.get("fail_ok"):
-        raise Stop(f"The command exited with status {status}.")
-    if step.get("fail_ok") and status == 0 and step.get("fail_ok") != "maybe":
-        raise Stop("The command was expected to fail and did not.")
-    if not matched:
-        raise Stop(f"The output does not contain what this step expects: {expect}")
-    for var, pattern in (step.get("capture") or {}).items():
-        hits = re.findall(pattern, output)
-        if not hits:
-            raise Stop(f"Nothing in the output matches the pattern for {{{{{var}}}}}: {pattern}")
-        value = hits[-1] if isinstance(hits[-1], str) else hits[-1][0]
-        values[var] = value
-        save_var(var, value)
-        print(f"      captured {var} = {value}")
+        fail_ok = member.get("fail_ok")
+        if status != 0 and not fail_ok:
+            problems.append(f"{label}The command exited with status {status}.")
+        elif fail_ok and status == 0 and fail_ok != "maybe":
+            problems.append(f"{label}The command was expected to fail and did not.")
+        elif expect and not re.search(expect, output):
+            problems.append(f"{label}The output does not contain what this step expects: {expect}")
+        else:
+            for var, pattern in (member.get("capture") or {}).items():
+                hits = re.findall(pattern, output)
+                if not hits:
+                    problems.append(f"{label}Nothing in the output matches the pattern for {{{{{var}}}}}: {pattern}")
+                    continue
+                value = hits[-1] if isinstance(hits[-1], str) else hits[-1][0]
+                values[var] = value
+                save_var(var, value)
+                print(f"      captured {var} = {value}")
+    return problems
 
 
 def cmd_run(args, hosts) -> None:

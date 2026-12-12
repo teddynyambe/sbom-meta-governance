@@ -1,14 +1,14 @@
 title: "Stage 0a: preflight - every site can be reached and has what the installation needs"
 steps:
   - say: "Each command must succeed. Nothing is changed on any site."
-  - {pane: Mac, run: "hostname && git --version && python3 --version && make --version | head -1", expect: "git version", hold: 1}
-  - {pane: Mac, run: "cc --version | head -1 && openssl version && tmux -V", expect: "tmux", hold: 1}
-  - {pane: Daily-Server, run: "hostname && git --version && python3 --version && make --version | head -1", expect: "git version", hold: 1}
-  - {pane: Daily-Server, run: "docker --version && docker compose version", expect: "Docker Compose", hold: 1}
+  - {panes: [Mac, Daily-Server, Kali-Demo], run: "hostname && git --version && python3 --version && make --version | head -1", expect: "git version", hold: 1}
+  - together:
+      - {pane: Mac, run: "cc --version | head -1 && openssl version && tmux -V", expect: "tmux"}
+      - {pane: Daily-Server, run: "docker --version && docker compose version", expect: "Docker Compose"}
+      - {pane: Kali-Demo, run: "cc --version | head -1 && python3 -m venv --help | head -1", expect: "usage"}
+    hold: 1
   - {pane: Daily-Server, run: "ls ~/uthp-dev/Yocto/build/conf/local.conf && grep -c cve-check ~/uthp-dev/Yocto/build/conf/local.conf", expect: "local.conf", hold: 1}
   - {pane: CA-Log, run: "hostname", hold: 1}
-  - {pane: Kali-Demo, run: "hostname && git --version && python3 --version && make --version | head -1", expect: "git version", hold: 1}
-  - {pane: Kali-Demo, run: "cc --version | head -1 && python3 -m venv --help | head -1", expect: "usage", hold: 1}
   - say: "Network: the ports the sites use to reach each other."
   - {pane: Mac, run: "nc -z -w 3 localhost 8453 && nc -z -w 3 localhost 8455 && echo tunnels to Daily-Server are open", fail_ok: maybe, hold: 1}
   - {pane: Mac, run: "nc -z -w 3 kali-demo.colostate.edu 8453; echo Kali federation port: exit $?", hold: 1}
