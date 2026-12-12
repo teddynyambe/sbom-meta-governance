@@ -1,0 +1,32 @@
+title: "Stage 1: installation - clone, install smg and the graph viewer, build the applications"
+steps:
+  - {panes: [Mac, Daily-Server, Kali-Demo, CA-Log], run: "clear", hold: 1}
+  - {panes: [Mac, Daily-Server, Kali-Demo], note: "Stage 1: install the governance system on every site"}
+
+  - say: "1. The same repository on all three sites."
+  - {panes: [Mac, Daily-Server, Kali-Demo], run: "git clone {{repo}}/sbom-meta-governance.git", expect: "Cloning into", timeout: 180, hold: 3}
+
+  - say: "2. Install: a virtual environment with the smg command, then the graph viewer plug-in."
+  - {panes: [Mac, Daily-Server, Kali-Demo], run: "cd ~/sbom-meta-governance && make install", expect: "Installed\\.", timeout: 600, hold: 3}
+  - {panes: [Mac, Daily-Server, Kali-Demo], run: "export PATH=$PWD/.venv/bin:$PATH && smg --version", expect: "smg \\d+\\.\\d+", hold: 3}
+  - {panes: [Mac, Daily-Server, Kali-Demo], run: "make ui", expect: "Graph viewer installed", timeout: 300, hold: 3}
+
+  - say: "3. Each site's own software. Mac: the OTA update agent. Kali: the telematics agent. Daily-Server: the Yocto build is already there."
+  - {panes: [Mac, Kali-Demo], run: "git clone {{repo}}/sbom-governance-demo-build.git ~/sbom-governance-demo-build", expect: "Cloning into", timeout: 180, hold: 2}
+  - {pane: Daily-Server, note: "Daily-Server builds the platform image with Yocto; its demo layer adds bash 5.2.37 and 5.1 beside the image's 5.2.21"}
+  - {pane: Daily-Server, run: "grep meta-sbom-demo ~/uthp-dev/Yocto/build/conf/bblayers.conf && ls ~/sbom-meta-governance/examples/yocto/meta-sbom-demo/recipes-extended/bash/", expect: "bash_5\\.1\\.bb", hold: 4}
+
+  - together:
+      - {pane: Mac, run: "cd ~/sbom-governance-demo-build/ota-agent && make", expect: "manifest\\.sig", timeout: 120}
+      - {pane: Kali-Demo, run: "cd ~/sbom-governance-demo-build/telematics && make", expect: "touch build/venv", timeout: 300}
+    hold: 3
+  - together:
+      - {pane: Mac, run: "clear && make run", expect: "ACTIVE +slot a", timeout: 60}
+      - {pane: Kali-Demo, run: "clear && make run", expect: "EEC1 messages +601", timeout: 60}
+    hold: 6
+
+  - say: "4. Install the applications: this is each site's operating environment."
+  - together:
+      - {pane: Mac, run: "make install && ~/.local/bin/ota-agent --version", expect: "ota-agent 1\\.0\\.0", timeout: 60}
+      - {pane: Kali-Demo, run: "make install && ~/.local/bin/telematics-agent --version", expect: "telematics-agent 0\\.1\\.0", timeout: 300}
+    hold: 4
