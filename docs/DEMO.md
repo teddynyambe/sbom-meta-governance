@@ -3,8 +3,18 @@
 Prerequisite: both sites installed as described in [INSTALL.md](INSTALL.md), including the demo
 layer on Site A (step A4) and `cve-check` enabled in the Yocto build.
 
-Site A (the producer) builds bash with Yocto. Site B (the consumer) builds `yocto-hello`, which
-depends on bash and gets bash's SBOM from Site A by federated query.
+The sites play three roles from heavy-vehicle software:
+
+| Site | Role | Builds | Gets from another site |
+|---|---|---|---|
+| A | platform supplier | the vehicle computer's OS image with Yocto (bash, openssl, python3-can, ...) | nothing |
+| B | fleet integrator | `ota-agent`, a mock over-the-air update agent whose install hooks run in bash | bash and openssl from A; `telematics-agent` from C |
+| C | telematics supplier (Parts 4 to 6) | `libj1939dec` (C) and `telematics-agent` (Python), which reads J1939 EEC1 off a CAN bus | bash and python3-can from A |
+
+Site A (the producer) builds bash with Yocto. Site B (the consumer) builds `ota-agent`, whose
+hooks run in that bash, and gets bash's SBOM from Site A by federated query. The picture of
+all three is in the
+[demo project's README](https://github.com/teddynyambe/sbom-governance-demo-build#how-the-three-build-environments-depend-on-each-other).
 
 The demonstration shows:
 
@@ -102,7 +112,7 @@ smg show bash
 # from peer, not adopted   5.2.37   offer/build-server/bash
 ```
 
-In Site B's viewer, `yocto-hello` still has its solid edge to bash 5.2.21. A green dashed edge
+In Site B's viewer, `ota-agent` still has its solid edge to bash 5.2.21. A green dashed edge
 labelled *available, not adopted* leads to a hollow node, bash 5.2.37 (offered). The
 **Decisions** panel lists the offer with **Adopt** and **Decline** buttons.
 
@@ -110,7 +120,7 @@ The graph itself says the same thing:
 
 ```bash
 smg query 'SELECT ?version WHERE {
-  ?c dcterms:title "yocto-hello" ; ssc:dependsOn ?b .
+  ?c dcterms:title "ota-agent" ; ssc:dependsOn ?b .
   ?b dcterms:title "bash" ; ssc:hasVersion ?version }'
 # 5.2.21
 ```
@@ -166,12 +176,12 @@ smg offers
 #   vulnerabilities reported for 5.1: CVE-2022-3715 (high 7.8)
 #   vulnerabilities reported for 5.2.37 (in use): none reported
 
-smg decline bash --reason "CVE-2022-3715 is unpatched in 5.1"
+smg decline bash --reason "CVE-2022-3715 is unpatched in 5.1, and this bash would run our update hooks"
 # Declined bash 5.1 from build-server. Still using 5.2.37.
 ```
 
 The offer stays in the graph, greyed and marked *declined*, with the reason and time recorded.
-`yocto-hello` still depends on bash 5.2.37. The vulnerability is in the consumer's graph as
+`ota-agent` still depends on bash 5.2.37. The vulnerability is in the consumer's graph as
 evidence about a version it does not use:
 
 ```bash
@@ -273,47 +283,60 @@ smg peer show kali              # issued by CN=SBOM Governance CA
 
 ## Part 5: adapters, and a build made of two build systems
 
-On the third site, whose build environment `fastsum` is a C library and a Python tool:
+On the third site, whose build environment `telematics` is a C library and a Python agent:
 
 ```bash
 smg adapter list                # built in: yocto, manifest; definitions: npm, python-requirements, dpkg, cyclonedx
 smg adapter list --store        # what the shared store offers
 smg adapter show python-requirements      # an adapter is a short YAML file, not code
-smg adapter test python-requirements --param dir=~/sbom-governance-demo-build/c-python/pysum
-# tabulate  0.9.0
+smg adapter test python-requirements --param dir=~/sbom-governance-demo-build/telematics/telematics-agent
+# python-can  4.2.2
 
-smg status                      # one build environment, fastsum/build, fed by three chained adapters
-smg show pysum                  # depends on bash, libfastsum, tabulate
+smg status                      # one build environment, telematics/build, fed by three chained adapters
+smg show telematics-agent       # depends on bash, libj1939dec, python-can, python3-can
 ```
 
-`pysum`'s manifest names those three without versions. Each version comes from a different
-place: `libfastsum` from the C half's manifest, `tabulate` from `requirements.txt`, `bash`
-from Site A by federated query.
+`telematics-agent`'s manifest names those four without versions. Each version comes from a
+different place: `libj1939dec` from the C half's manifest, `python-can` from
+`requirements.txt`, `bash` and `python3-can` (the image's build of python-can, which the pin
+follows) from Site A by federated query.
 
 ```bash
 smg query 'SELECT ?name ?version WHERE {
-  ?c dcterms:title "pysum" ; ssc:dependsOn ?d .
+  ?c dcterms:title "telematics-agent" ; ssc:dependsOn ?d .
   ?d dcterms:title ?name ; ssc:hasVersion ?version } ORDER BY ?name'
-# bash        5.2.21
-# libfastsum  1.0.0
-# tabulate    0.9.0
+# bash         5.2.21
+# libj1939dec  1.0.0
+# python-can   4.2.2
+# python3-can  4.2.2
 ```
 
 Change the C half and watch the Python half's dependency follow:
 
 ```bash
-cd ~/sbom-governance-demo-build/c-python
-echo 1.1.0 > libfastsum/VERSION && make
-smg changes                     # fastsum/build   libfastsum 1.0.0 -> 1.1.0
-smg drift                       # libfastsum   built 1.1.0   installed 1.0.0
+cd ~/sbom-governance-demo-build/telematics
+echo 1.1.0 > libj1939dec/VERSION && make
+smg changes                     # telematics/build   libj1939dec 1.0.0 -> 1.1.0
+smg drift                       # libj1939dec   built 1.1.0   installed 1.0.0
 make install                    # drift gone
 ```
 
-**From Site B**, ask the third site for what it builds:
+**On Site B**, `ota-agent`'s manifest names `telematics-agent` from the third site (edit the
+`from:` value to the third site's name), so the daemon asks for it without being told:
 
 ```bash
-smg federate sbom kali pysum    # signed CycloneDX: pysum, libfastsum, tabulate
-smg federate pull kali pysum    # into Site B's graph; then: smg ui, search for pysum
+smg federate sbom kali telematics-agent    # signed CycloneDX: telematics-agent, libj1939dec, python-can
+smg show ota-agent              # depends on bash, openssl, telematics-agent
+smg ui                          # ota-agent -> telematics-agent -> libj1939dec
+```
+
+The update agent itself can be shown on Site B at any point:
+
+```bash
+cd ~/sbom-governance-demo-build/ota-agent
+make run                        # signature and digest verified, bash hooks, slot switched
+make run-tampered               # REFUSED
+make run-unhealthy              # ROLLED BACK
 ```
 
 The third site's log (`journalctl --user -u smg -f`) names the caller and the answer given.
@@ -337,17 +360,17 @@ smg federate hello kali         # unknown_peer
 ```
 
 Evidence already received from the revoked site stays in Site B's graph, with its origin and
-issue time, and is no longer refreshed. `smg federate drop kali pysum` removes it.
+issue time, and is no longer refreshed. Site B's status shows the dependency as `unknown_peer` until the site is enrolled again.
 
 ## A local change on Site B
 
 The same daemon watches the small project:
 
 ```bash
-cd ~/sbom-governance-demo-build
+cd ~/sbom-governance-demo-build/ota-agent
 make install                 # operating environment: 1.0.0 installed on this host
 echo 1.1.0 > VERSION && make
-smg changes                  # yocto-hello 1.0.0 -> 1.1.0
+smg changes                  # ota-agent 1.0.0 -> 1.1.0
 smg drift                    # built 1.1.0, installed 1.0.0
 make install                 # drift gone
 ```

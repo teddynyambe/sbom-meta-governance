@@ -267,11 +267,11 @@ A site initialised without `--san` or `--public-url` only asks: it opens no list
 | `smg federate hello / sbom / pull / drop / status` | query a peer |
 | `smg ui` | open the graph viewer (needs the UI plug-in) |
 
-Example query, everything `yocto-hello` depends on, transitively, with versions:
+Example query, everything `ota-agent` depends on, transitively, with versions:
 
 ```bash
 smg query 'SELECT ?name ?version WHERE {
-  ?c dcterms:title "yocto-hello" ; ssc:dependsOn+ ?d .
+  ?c dcterms:title "ota-agent" ; ssc:dependsOn+ ?d .
   ?d dcterms:title ?name ; ssc:hasVersion ?version } ORDER BY ?name'
 ```
 

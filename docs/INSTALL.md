@@ -94,24 +94,33 @@ export PATH=$HOME/sbom-meta-governance/.venv/bin:$PATH    # add this line to ~/.
 
 ```bash
 git clone https://github.com/teddynyambe/sbom-governance-demo-build.git ~/sbom-governance-demo-build
-cd ~/sbom-governance-demo-build
-make
+cd ~/sbom-governance-demo-build/ota-agent
+make && make run            # builds the agent and applies a signed sample update to a mock vehicle
 ```
 
-Its `sbom-manifest.yaml` declares one dependency it does not build itself:
+`ota-agent` is a mock of an over-the-air update agent for a vehicle computer. Its install
+hooks run in bash and it checks signatures with openssl. On a vehicle both come from the
+platform image, which Site A builds, so its `sbom-manifest.yaml` declares them as
+dependencies it does not build itself:
 
 ```yaml
 dependencies:
   - name: bash
-    from: build-server        # must match the --site name chosen in step A2
+    from: daily-server        # must match the --site name chosen in step A2
+  - name: openssl
+    from: daily-server
+  - name: telematics-agent    # the software the agent delivers; built at a third site
+    from: kali-demo
 ```
 
-Edit the `from:` value if you named Site A differently.
+Edit the `from:` values to the names of your own sites (`build-server` in this guide). The
+third dependency is answered by Site C of [THIRD-SITE.md](THIRD-SITE.md); with two sites it
+stays `unknown_peer`, which does no harm, or delete the entry.
 
 ### B3. Configure and start
 
 ```bash
-smg init --site laptop --adapter manifest --manifest ~/sbom-governance-demo-build/sbom-manifest.yaml
+smg init --site laptop --adapter manifest --manifest ~/sbom-governance-demo-build/ota-agent/sbom-manifest.yaml
 smg service install            # launchd agent on macOS, systemd user unit on Linux
 smg status
 ```
@@ -121,7 +130,7 @@ build systems have their own adapters (`smg adapter list`), and several can be c
 one build environment.
 
 No `--san` is given, so this site only asks questions and opens no listening port.
-`smg status` shows `bash` from `build-server` as `unknown_peer` until the next section is done.
+`smg status` shows `bash` and `openssl` from `build-server` as `unknown_peer` until the next section is done.
 
 ## Make the two sites trust each other
 
@@ -170,7 +179,7 @@ smg ui                                # the local project joined to the federate
 ```
 
 Within one refresh interval (30 seconds) the daemon has fetched bash's SBOM by itself, because
-the project's manifest asks for it. The graph now holds `yocto-hello -> bash -> ...` with bash
+the project's manifest asks for it. The graph now holds `ota-agent -> bash -> ...` with bash
 and its dependencies marked as received from `build-server`.
 
 That first answer is adopted as the version this site uses. Later version changes at Site A

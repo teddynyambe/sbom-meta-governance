@@ -6,13 +6,19 @@ consumer (Site B, a laptop). This guide adds **Site C**, which is both at once:
 - it **consumes** bash's SBOM from Site A, like Site B does;
 - it **produces**: it has its own build, listens for federated queries and answers Site B.
 
-Site C's build environment is one product made by two build systems: a C library
-(`libfastsum`) and a Python tool (`pysum`) that calls it. Three chained adapters watch it.
+Site C is a telematics supplier. Its build environment is one product made by two build
+systems: a C library (`libj1939dec`) that decodes J1939 EEC1 messages, and a Python agent
+(`telematics-agent`) that reads a CAN bus with python-can and calls the library. Three
+chained adapters watch it. Site B's `ota-agent` is what delivers the agent to a vehicle, so
+Site B depends on a component Site C builds.
 
 ```
- Site A (build-server)          Site C (kali)                         Site B (mac)
- builds bash with Yocto  ──►    builds libfastsum (C) + pysum (Python) ──►  asks Site C for pysum
-        bash SBOM               depends on bash from Site A                 pysum SBOM
+ Site A (build-server)               Site C (kali)                              Site B (mac)
+ platform supplier                   telematics supplier                        fleet integrator
+ builds the OS image with Yocto ──►  builds libj1939dec (C)               ──►   builds ota-agent, which
+   bash, python3-can SBOMs           + telematics-agent (Python)                delivers telematics-agent
+        │                              telematics-agent SBOM                          ▲
+        └───────────────── bash, openssl SBOMs ───────────────────────────────────────┘
 ```
 
 Names used below: Site C is the site `kali`, reachable as `kali.demo`. Use your own.
@@ -24,8 +30,8 @@ sudo apt install -y git make gcc python3-venv
 git clone https://github.com/teddynyambe/sbom-meta-governance.git ~/sbom-meta-governance
 git clone https://github.com/teddynyambe/sbom-governance-demo-build.git ~/sbom-governance-demo-build
 cd ~/sbom-meta-governance && make install      # creates .venv and the `smg` command
-cd ~/sbom-governance-demo-build/c-python
-make && make run                               # C library, Python tool, and a run of both
+cd ~/sbom-governance-demo-build/telematics
+make && make run                               # C library, Python agent, and a run on a recorded bus log
 make install                                   # the operating environment, under ~/.local
 ```
 
@@ -34,11 +40,11 @@ If the repositories are already there, `git pull` in each and run `make install`
 ## C2. Configure the site as producer and listener
 
 ```bash
-P=~/sbom-governance-demo-build/c-python
-smg init --site kali --san kali.demo --name fastsum \
-    --adapter manifest --manifest $P/libfastsum/sbom-manifest.yaml \
-    --adapter manifest --manifest $P/pysum/sbom-manifest.yaml \
-    --adapter python-requirements --param dir=$P/pysum
+P=~/sbom-governance-demo-build/telematics
+smg init --site kali --san kali.demo --name telematics \
+    --adapter manifest --manifest $P/libj1939dec/sbom-manifest.yaml \
+    --adapter manifest --manifest $P/telematics-agent/sbom-manifest.yaml \
+    --adapter python-requirements --param dir=$P/telematics-agent
 smg service install
 ```
 
@@ -46,20 +52,23 @@ smg service install
   certificate, and the site opens the federation port (8453) for peers. Other sites must
   reach Site C under exactly this name.
 - The three `--adapter` options are a chain: all three report into the one build environment
-  `fastsum`.
+  `telematics`.
 - If this machine was initialised before, add `--force --new-identity`. A certificate cannot
   be given a new name afterwards, so the identity has to be created again.
 
 Check:
 
 ```bash
-smg status            # fastsum/build and fastsum/operating
-smg show pysum        # depends on bash, libfastsum, tabulate
+smg status            # telematics/build and telematics/operating
+smg show telematics-agent        # depends on bash, libj1939dec, python-can, python3-can
 ```
 
-`pysum` names its three dependencies without versions. The chain fills them in: `libfastsum`
-from the C library's manifest, `tabulate` from `requirements.txt`, and `bash` from Site A once
-step C4 is done.
+`telematics-agent` names its dependencies without versions. The chain fills them in:
+`libj1939dec` from the C library's manifest, `python-can` from `requirements.txt`, and `bash`
+and `python3-can` (the platform image's build of python-can) from Site A once step C4 is done.
+
+To read frames off a bus and not from the recorded log, see `make vcan` and `make live` in
+the demo project's README (Linux, needs `can-utils`).
 
 ## C3. Let the sites find Site C by name
 
@@ -127,7 +136,8 @@ smg federate hello build-server
 ```
 
 Either way, within the refresh interval `smg show bash` on Site C lists bash at the version
-Site A builds.
+Site A builds. The SBOM for `python3-can` arrives with whatever vulnerabilities Site A's
+`cve-check` reported for the packages under it; `smg vulns` lists them.
 
 ## C5. Look at what is being shared
 
@@ -146,11 +156,14 @@ anything else (`smg init --force --new-identity`, then exchange peer files again
 
 ```bash
 smg federate hello kali                # mutual TLS works, and the answer is signed
-smg federate sbom kali pysum           # print the signed CycloneDX SBOM
-smg federate pull kali pysum           # add it to Site B's graph and keep it refreshed
-smg show pysum
-smg ui                                 # search for pysum
+smg federate sbom kali telematics-agent    # print the signed CycloneDX SBOM
+smg show telematics-agent              # from peer, in use: ota-agent's manifest asks for it
+smg ui                                 # ota-agent -> telematics-agent -> libj1939dec, python-can
 ```
+
+Site B's `ota-agent/sbom-manifest.yaml` names the site after `from:` for `telematics-agent`.
+It must be the name Site C enrolled under; edit it if yours differs. For a component no
+manifest asks for, `smg federate pull kali <component>` adds it to Site B's graph.
 
 On Site C, `journalctl --user -u smg -f` shows each request, the site it came from and the
 answer given.
@@ -159,15 +172,15 @@ Then change something on Site C and watch Site B:
 
 ```bash
 # Site C
-cd ~/sbom-governance-demo-build/c-python
-echo 1.1.0 > libfastsum/VERSION && make
-smg changes            # libfastsum 1.0.0 -> 1.1.0
+cd ~/sbom-governance-demo-build/telematics
+echo 1.1.0 > libj1939dec/VERSION && make
+smg changes            # libj1939dec 1.0.0 -> 1.1.0
 ```
 
-Site B holds `pysum` as evidence from a peer. `pysum`'s own version did not change, so Site B
-keeps the version it adopted and its copy of the SBOM is refreshed with the new library
-version. Changing `pysum/VERSION` instead produces an offer on Site B, which a person there
-adopts or declines.
+Site B holds `telematics-agent` as evidence from a peer. The agent's own version did not
+change, so Site B keeps the version it adopted and its copy of the SBOM is refreshed with the
+new library version. Changing `telematics-agent/VERSION` instead produces an offer on Site B,
+which a person there adopts or declines.
 
 ## C7. Watch the authority, and remove the site again
 

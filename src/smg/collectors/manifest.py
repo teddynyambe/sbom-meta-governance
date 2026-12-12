@@ -3,12 +3,12 @@
 The project keeps an `sbom-manifest.yaml` next to its build files:
 
     component:
-      name: yocto-hello
+      name: ota-agent
       version_file: VERSION          # or  version: "1.0.0"
-    artifacts: [build/yocto-hello]    # what the build produces
+    artifacts: [build/ota-agent]    # what the build produces
     installed:                       # optional: where `make install` puts it
-      path: ~/.local/bin/yocto-hello
-      version_file: ~/.local/share/yocto-hello/VERSION
+      path: ~/.local/bin/ota-agent
+      version_file: ~/.local/share/ota-agent/VERSION
     dependencies:
       - name: bash
         from: daily-server           # held by another site: resolved by federated query
