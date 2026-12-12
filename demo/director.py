@@ -5,6 +5,7 @@
     demo/director list                   the stage files
     demo/director run 01                 run a stage step by step (Enter runs the next step)
     demo/director run 01 --auto          run a stage without stopping, for recording
+                                         (space bar pauses and continues, q stops)
     demo/director run 01 --from 4        start at step 4
     demo/director vars                   values captured so far (tokens, fingerprints)
     demo/director close                  end the tmux session
@@ -46,10 +47,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import select
 import subprocess
 import sys
+import termios
 import time
+import tty
 from pathlib import Path
 
 import yaml
@@ -70,8 +75,68 @@ def tmux(*args: str, check: bool = True) -> str:
     return done.stdout
 
 
+class Keyboard:
+    """Single key presses in the director's window during an automatic run: the space bar
+    pauses and continues, q stops. A pause takes effect between steps; a command that is
+    already running finishes first."""
+
+    def __init__(self, enabled: bool):
+        self.enabled = enabled and sys.stdin.isatty()
+        self.saved = None
+
+    def __enter__(self):
+        if self.enabled:
+            self.saved = termios.tcgetattr(sys.stdin)
+            tty.setcbreak(sys.stdin.fileno())
+        return self
+
+    def __exit__(self, *exc):
+        self.restore()
+
+    def restore(self):
+        if self.saved is not None:
+            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, self.saved)
+
+    def line(self, prompt: str) -> str:
+        """Ask for a whole line (a pause step), with the terminal back to normal meanwhile."""
+        self.restore()
+        try:
+            return input(prompt)
+        finally:
+            if self.saved is not None:
+                tty.setcbreak(sys.stdin.fileno())
+
+    def pressed(self, wait: float = 0.0) -> str:
+        if not self.enabled or not select.select([sys.stdin], [], [], wait)[0]:
+            return ""
+        return os.read(sys.stdin.fileno(), 1).decode(errors="ignore")
+
+    def breathe(self, seconds: float, number: int) -> None:
+        """Wait `seconds`, watching for the space bar and q."""
+        if not self.enabled:
+            time.sleep(seconds)
+            return
+        deadline = time.monotonic() + seconds
+        while True:
+            key = self.pressed(min(0.1, max(0.0, deadline - time.monotonic())))
+            if key == " ":
+                print("      PAUSED   space bar = continue, q = stop", flush=True)
+                while True:
+                    key = self.pressed(0.2)
+                    if key == " ":
+                        print("      continuing", flush=True)
+                        break
+                    if key.lower() == "q":
+                        raise Stop(f"Stopped after step {number}. Continue with: --from {number + 1}")
+                deadline = time.monotonic()      # the result was on screen for the whole pause
+            elif key.lower() == "q":
+                raise Stop(f"Stopped after step {number}. Continue with: --from {number + 1}")
+            if time.monotonic() >= deadline:
+                return
+
+
 def load_hosts() -> dict:
-    path = HERE / "hosts.yaml"
+    path = Path(os.environ.get("SMG_DEMO_HOSTS") or HERE / "hosts.yaml")
     if not path.exists():
         raise Stop(f"{path} is missing. Copy demo/hosts.example.yaml to demo/hosts.yaml and edit it.")
     return yaml.safe_load(path.read_text())
@@ -388,29 +453,32 @@ def cmd_run(args, hosts) -> None:
         print(stage["confirm"])
         if input("Type yes to continue: ").strip().lower() != "yes":
             raise Stop("Not confirmed.")
-    for number, step in enumerate(steps, 1):
-        if number < args.start:
-            continue
-        print(f"{number:3}/{len(steps)}  {describe(step)}")
-        if "pause" in step:
-            input("      press Enter when done ")
-            continue
-        if "say" in step:
-            continue
-        if not args.auto:
-            answer = input("      Enter = run, s = skip, q = quit: ").strip().lower()
-            if answer == "q":
-                raise Stop(f"Stopped before step {number}. Continue with: --from {number}")
-            if answer == "s":
+    if args.auto:
+        print("Space bar = pause and continue, q = stop. A pause takes effect when the current step ends.\n")
+    with Keyboard(args.auto) as keys:
+        for number, step in enumerate(steps, 1):
+            if number < args.start:
                 continue
-        try:
-            run_step(step, found, values, args)
-        except Stop as problem:
-            raise Stop(f"Step {number} failed: {problem}\n"
-                       f"Fix it, then continue with: demo/director run {path.stem} --from {number}")
-        print("      ok")
-        if args.auto:
-            time.sleep(float(step.get("hold", args.hold)))
+            print(f"{number:3}/{len(steps)}  {describe(step)}", flush=True)
+            if "pause" in step:
+                keys.line("      press Enter when done ")
+                continue
+            if "say" in step:
+                continue
+            if not args.auto:
+                answer = input("      Enter = run, s = skip, q = quit: ").strip().lower()
+                if answer == "q":
+                    raise Stop(f"Stopped before step {number}. Continue with: --from {number}")
+                if answer == "s":
+                    continue
+            try:
+                run_step(step, found, values, args)
+            except Stop as problem:
+                raise Stop(f"Step {number} failed: {problem}\n"
+                           f"Fix it, then continue with: demo/director run {path.stem} --from {number}")
+            print("      ok", flush=True)
+            if args.auto:
+                keys.breathe(float(step.get("hold", args.hold)), number)
     print(f"\n{stage.get('title', path.stem)}: all steps passed.")
 
 
