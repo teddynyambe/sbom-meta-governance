@@ -6,6 +6,8 @@
     demo/director run 01                 run a stage step by step (Enter runs the next step)
     demo/director run 01 --auto          run a stage without stopping, for recording
                                          (space bar pauses and continues, q stops)
+    demo/director clear                  clear every pane's screen
+    demo/director reset                  remove the installation from every site, to start again
     demo/director run 01 --from 4        start at step 4
     demo/director vars                   values captured so far (tokens, fingerprints)
     demo/director close                  end the tmux session
@@ -16,6 +18,12 @@ Watch (and record) the panes in another terminal window:  tmux attach -r -t smg-
 Every pane is a real shell that stays open: the Mac's is local, the others are ssh sessions.
 The director types a command, waits for the shell's prompt to come back, and checks the
 output against the text the step expects. A step that fails stops the run.
+
+Keys while a stage runs (in the director's window):
+    manual     Enter = run the step, s = skip it, c = clear the panes, r = reset every site and
+               start again from the first stage, q = quit
+    --auto     space bar = pause and continue, c = clear the panes, r = reset and start again,
+               q = stop; a key takes effect when the current step ends
 
 A stage is a YAML file in demo/stages/:
 
@@ -111,27 +119,28 @@ class Keyboard:
             return ""
         return os.read(sys.stdin.fileno(), 1).decode(errors="ignore")
 
-    def breathe(self, seconds: float, number: int) -> None:
-        """Wait `seconds`, watching for the space bar and q."""
+    def breathe(self, seconds: float, number: int, found: dict | None = None) -> None:
+        """Wait `seconds`, watching for the space bar, c, r and q."""
         if not self.enabled:
             time.sleep(seconds)
             return
         deadline = time.monotonic() + seconds
+        paused = False
         while True:
-            key = self.pressed(min(0.1, max(0.0, deadline - time.monotonic())))
+            key = self.pressed(0.2 if paused else min(0.1, max(0.0, deadline - time.monotonic()))).lower()
             if key == " ":
-                print("      PAUSED   space bar = continue, q = stop", flush=True)
-                while True:
-                    key = self.pressed(0.2)
-                    if key == " ":
-                        print("      continuing", flush=True)
-                        break
-                    if key.lower() == "q":
-                        raise Stop(f"Stopped after step {number}. Continue with: --from {number + 1}")
+                paused = not paused
+                print("      PAUSED   space bar = continue, c = clear the panes, r = reset and start again, "
+                      "q = stop" if paused else "      continuing", flush=True)
                 deadline = time.monotonic()      # the result was on screen for the whole pause
-            elif key.lower() == "q":
+            elif key == "c" and found:
+                clear_panes(found)
+            elif key == "r":
+                if confirm_reset(self.line):
+                    raise Restart()
+            elif key == "q":
                 raise Stop(f"Stopped after step {number}. Continue with: --from {number + 1}")
-            if time.monotonic() >= deadline:
+            if not paused and time.monotonic() >= deadline:
                 return
 
 
@@ -451,25 +460,43 @@ def run_once(group: list[dict], found: dict, values: dict, args, last: bool) -> 
     return problems
 
 
-def cmd_run(args, hosts) -> None:
-    session = hosts.get("session", "smg-demo")
-    found = panes(session)
-    if not found:
-        raise Stop(f"No tmux session '{session}'. Create it with: demo/director layout")
-    path = stage_file(args.stage)
+class Restart(Exception):
+    """Raised when the person asks for a reset: wipe every site and begin again."""
+
+
+def clear_panes(found: dict) -> None:
+    """Clear the screen of every pane that is at a prompt (a pane following a log is left)."""
+    for name, pane in found.items():
+        if ready(name, pane):
+            tmux("send-keys", "-t", pane, "-l", "--", "clear")
+            tmux("send-keys", "-t", pane, "Enter")
+    time.sleep(0.4)
+    for name, pane in found.items():
+        if prompt_state(name, screen(pane)) is not None:
+            tmux("clear-history", "-t", pane)
+
+
+def confirm_reset(ask) -> bool:
+    reset = yaml.safe_load(stage_file("00b").read_text())
+    print("\n" + (reset.get("confirm") or "This removes the installation from every site."))
+    return ask("Type yes to reset every site and start again: ").strip().lower() == "yes"
+
+
+def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto: bool = False,
+              ask_first: bool = True) -> None:
     stage = yaml.safe_load(path.read_text())
     steps = stage.get("steps") or []
-    values = load_vars(hosts)
-    print(f"\n{stage.get('title', path.stem)}   ({len(steps)} steps, {'automatic' if args.auto else 'manual'})\n")
-    if stage.get("confirm"):
+    print(f"\n{stage.get('title', path.stem)}   ({len(steps)} steps, {'automatic' if auto else 'manual'})\n")
+    if stage.get("confirm") and ask_first:
         print(stage["confirm"])
         if input("Type yes to continue: ").strip().lower() != "yes":
             raise Stop("Not confirmed.")
-    if args.auto:
-        print("Space bar = pause and continue, q = stop. A pause takes effect when the current step ends.\n")
-    with Keyboard(args.auto) as keys:
+    if auto:
+        print("Space bar = pause and continue, c = clear the panes, r = reset every site and start again, "
+              "q = stop.\nA key takes effect when the current step ends.\n")
+    with Keyboard(auto) as keys:
         for number, step in enumerate(steps, 1):
-            if number < args.start:
+            if number < start:
                 continue
             print(f"{number:3}/{len(steps)}  {describe(step)}", flush=True)
             if "pause" in step:
@@ -477,21 +504,74 @@ def cmd_run(args, hosts) -> None:
                 continue
             if "say" in step:
                 continue
-            if not args.auto:
-                answer = input("      Enter = run, s = skip, q = quit: ").strip().lower()
-                if answer == "q":
-                    raise Stop(f"Stopped before step {number}. Continue with: --from {number}")
-                if answer == "s":
+            while not auto:
+                answer = input("      Enter = run, s = skip, c = clear the panes, r = reset and start again, "
+                               "q = quit: ").strip().lower()
+                if answer == "c":
+                    clear_panes(found)
                     continue
+                if answer == "r":
+                    if confirm_reset(input):
+                        raise Restart()
+                    continue
+                break
+            if not auto and answer == "q":
+                raise Stop(f"Stopped before step {number}. Continue with: --from {number}")
+            if not auto and answer == "s":
+                continue
             try:
                 run_step(step, found, values, args)
             except Stop as problem:
                 raise Stop(f"Step {number} failed: {problem}\n"
                            f"Fix it, then continue with: demo/director run {path.stem} --from {number}")
             print("      ok", flush=True)
-            if args.auto:
-                keys.breathe(float(step.get("hold", args.hold)), number)
+            if auto:
+                keys.breathe(float(step.get("hold", args.hold)), number, found)
     print(f"\n{stage.get('title', path.stem)}: all steps passed.")
+
+
+def reset_and_restart(found: dict, values: dict, args) -> Path:
+    """Run the reset stage without stopping, forget captured values, and name the first stage."""
+    run_stage(stage_file("00b"), found, values, args, auto=True, ask_first=False)
+    if STATE.exists():
+        STATE.unlink()
+    values.clear()
+    clear_panes(found)
+    return next(p for p in sorted((HERE / "stages").glob("*.yaml")) if not p.name.startswith("00"))
+
+
+def session_panes(hosts) -> dict:
+    session = hosts.get("session", "smg-demo")
+    found = panes(session)
+    if not found:
+        raise Stop(f"No tmux session '{session}'. Create it with: demo/director layout")
+    return found
+
+
+def cmd_run(args, hosts) -> None:
+    found = session_panes(hosts)
+    path, start = stage_file(args.stage), args.start
+    values = load_vars(hosts)
+    while True:
+        try:
+            run_stage(path, found, values, args, start=start, auto=args.auto)
+            return
+        except Restart:
+            path, start = reset_and_restart(found, values, args), 1
+            values.update(load_vars(hosts))
+            print(f"\nEvery site is clean. Starting again from {path.stem}.")
+
+
+def cmd_reset(args, hosts) -> None:
+    found = session_panes(hosts)
+    if not confirm_reset(input):
+        raise Stop("Not confirmed.")
+    path = reset_and_restart(found, {}, args)
+    print(f"\nEvery site is clean. Start again with: demo/director run {path.stem[:2]}")
+
+
+def cmd_clear(args, hosts) -> None:
+    clear_panes(session_panes(hosts))
 
 
 def cmd_vars(args, hosts) -> None:
@@ -512,6 +592,9 @@ def main() -> None:
     sub.add_parser("list").set_defaults(func=cmd_list)
     sub.add_parser("vars").set_defaults(func=cmd_vars)
     sub.add_parser("close").set_defaults(func=cmd_close)
+    sub.add_parser("clear").set_defaults(func=cmd_clear)
+    reset = sub.add_parser("reset")
+    reset.set_defaults(func=cmd_reset, auto=True, hold=1.0, type_delay=0.0)
     run = sub.add_parser("run")
     run.add_argument("stage", help="a stage file's name or its leading number, e.g. 01")
     run.add_argument("--auto", action="store_true", help="do not stop between steps")

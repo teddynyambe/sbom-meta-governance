@@ -1,6 +1,6 @@
 title: "Stage 1: installation - clone, install smg and the graph viewer, build the applications"
 steps:
-  - {panes: [Mac, Daily-Server, Kali-Demo, CA-Log], run: "clear", hold: 1}
+  - {panes: [Mac, Daily-Server, Kali-Demo, CA-Log], run: "cd ~ && clear", hold: 1}
   - {panes: [Mac, Daily-Server, Kali-Demo], note: "Stage 1: install the governance system on every site"}
 
   - say: "1. The same repository on all three sites."
