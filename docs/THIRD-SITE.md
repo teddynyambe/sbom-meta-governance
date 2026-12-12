@@ -60,11 +60,11 @@ Check:
 
 ```bash
 smg status            # telematics/build and telematics/operating
-smg show telematics-agent        # depends on bash, libj1939dec, python-can, python3-can
+smg show telematics-agent        # depends on bash, libj1939dec, python-can, python3-can, setuptools
 ```
 
 `telematics-agent` names its dependencies without versions. The chain fills them in:
-`libj1939dec` from the C library's manifest, `python-can` from `requirements.txt`, and `bash`
+`libj1939dec` from the C library's manifest, `python-can` and `setuptools` from `requirements.txt`, and `bash`
 and `python3-can` (the platform image's build of python-can) from Site A once step C4 is done.
 
 To read frames off a bus and not from the recorded log, see `make vcan` and `make live` in

@@ -291,13 +291,14 @@ smg adapter list --store        # what the shared store offers
 smg adapter show python-requirements      # an adapter is a short YAML file, not code
 smg adapter test python-requirements --param dir=~/sbom-governance-demo-build/telematics/telematics-agent
 # python-can  4.2.2
+# setuptools  80.9.0
 
 smg status                      # one build environment, telematics/build, fed by three chained adapters
-smg show telematics-agent       # depends on bash, libj1939dec, python-can, python3-can
+smg show telematics-agent       # depends on bash, libj1939dec, python-can, python3-can, setuptools
 ```
 
-`telematics-agent`'s manifest names those four without versions. Each version comes from a
-different place: `libj1939dec` from the C half's manifest, `python-can` from
+`telematics-agent`'s manifest names those five without versions. Each version comes from a
+different place: `libj1939dec` from the C half's manifest, `python-can` and `setuptools` from
 `requirements.txt`, `bash` and `python3-can` (the image's build of python-can, which the pin
 follows) from Site A by federated query.
 
@@ -309,6 +310,7 @@ smg query 'SELECT ?name ?version WHERE {
 # libj1939dec  1.0.0
 # python-can   4.2.2
 # python3-can  4.2.2
+# setuptools   80.9.0
 ```
 
 Change the C half and watch the Python half's dependency follow:
