@@ -3,7 +3,8 @@ session: smg-demo
 
 # One pane per entry. A pane without "ssh" is a shell on this machine. "ssh" is anything the
 # ssh command accepts: an alias from ~/.ssh/config, or user@host. Logging in must work
-# without a password prompt.
+# without a password prompt. "color" (optional) is the colour of the pane's name label, any
+# tmux colour: Mac: {color: colour39}.
 panes:
   Mac: {}
   Daily-Server: {ssh: build-server}

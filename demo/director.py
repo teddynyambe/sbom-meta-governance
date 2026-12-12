@@ -248,6 +248,18 @@ def shell_setup(name: str) -> str:
 
 # ---------------------------------------------------------------- commands
 
+COLORS = ["colour39", "colour214", "colour170", "colour40"]     # blue, orange, purple, green
+
+
+def style_borders(session: str) -> None:
+    """Heavy yellow dividers, and each pane's name as a bold label in the pane's own colour."""
+    tmux("set-option", "-w", "-t", session, "pane-border-lines", "heavy", check=False)
+    tmux("set-option", "-w", "-t", session, "pane-border-style", "fg=colour226")
+    tmux("set-option", "-w", "-t", session, "pane-active-border-style", "fg=colour226")
+    tmux("set-option", "-w", "-t", session, "pane-border-format",
+         "#[fg=colour16,bg=#{@color},bold]  #{@name}  #[default]")
+
+
 def cmd_layout(args, hosts) -> None:
     session = hosts.get("session", "smg-demo")
     if subprocess.run(["tmux", "has-session", "-t", session], capture_output=True).returncode == 0:
@@ -271,9 +283,7 @@ def cmd_layout(args, hosts) -> None:
     tmux("set-option", "-t", session, "default-terminal", "screen-256color", check=False)
     tmux("set-option", "-w", "-t", session, "remain-on-exit", "on")
     tmux("set-option", "-w", "-t", session, "pane-border-status", "top")
-    tmux("set-option", "-w", "-t", session, "pane-border-format", " #{@name} ")
-    tmux("set-option", "-w", "-t", session, "pane-border-style", "fg=colour244")
-    tmux("set-option", "-w", "-t", session, "pane-active-border-style", "fg=colour244")
+    style_borders(session)
     ids[bottom] = tmux("split-window", "-v", "-l", "45%", "-t", ids[first], "-c", str(Path.home()),
                        "-P", "-F", "#{pane_id}", start(bottom)).strip()
     previous = first
@@ -283,8 +293,10 @@ def cmd_layout(args, hosts) -> None:
         previous = name
     for name in top[:-1]:
         tmux("resize-pane", "-t", ids[name], "-x", str(240 // len(top)))
-    for name, pane in ids.items():
+    for number, name in enumerate(order):
+        pane = ids[name]
         tmux("set-option", "-p", "-t", pane, "@name", name)
+        tmux("set-option", "-p", "-t", pane, "@color", (conf[name] or {}).get("color") or COLORS[number % len(COLORS)])
     time.sleep(1.0)
     failed = []
     for name, pane in ids.items():
