@@ -1,0 +1,64 @@
+title: "Stage 8: local change - a supplier changes its own code; drift appears, the integrator sees it, and the OTA agent guards the vehicle"
+steps:
+  - desc: "Start in the checkout with smg on the PATH and a clear screen (the Mac reopens its SSH tunnel to Daily-Server if it has dropped)"
+    together:
+      - {pane: Mac, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && (nc -z -w 3 localhost 8453 2>/dev/null || {{mac_tunnel}}) && clear", timeout: 40}
+      - {pane: Kali-Demo, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && cd ~/sbom-governance-demo-build/telematics && clear"}
+    hold: 1
+
+  - desc: "The telematics supplier releases a new version of its C decoder library: change the version, build. Nothing is told to smg"
+    pane: Kali-Demo
+    run: "echo 1.1.0 > libj1939dec/VERSION && make 2>&1 | grep '^cc' ; make -s run | grep 'telematics-agent 0'"
+    expect: "libj1939dec 1\\.1\\.0"
+    timeout: 300
+    hold: 5
+  - desc: "Kali's daemon saw the build: the change is logged, and drift shows the library installed on this host is still the old one"
+    pane: Kali-Demo
+    run: "clear && smg changes | grep libj1939dec | tail -1 && smg drift"
+    expect: "1\\.0\\.0 -> 1\\.1\\.0[\\s\\S]*libj1939dec +1\\.1\\.0 +1\\.0\\.0"
+    retry: {every: 5, times: 12}
+    hold: 10
+  - desc: "The fleet integrator learns of it without asking: the Mac's copy of the telematics agent's SBOM is refreshed, and its graph now says the agent is built on libj1939dec 1.1.0"
+    pane: Mac
+    run: "clear && smg query 'SELECT ?name ?version WHERE { ?c dcterms:title \"telematics-agent\" ; ssc:dependsOn ?d . ?d dcterms:title ?name ; ssc:hasVersion ?version } ORDER BY ?name'"
+    expect: "libj1939dec +1\\.1\\.0"
+    retry: {every: 10, times: 12}
+    hold: 10
+  - desc: "Kali installs the new build"
+    pane: Kali-Demo
+    run: "clear && make install >/dev/null 2>&1; ~/.local/bin/telematics-agent --log samples/eec1.log | head -1"
+    expect: "libj1939dec 1\\.1\\.0"
+    timeout: 300
+    hold: 3
+  - desc: "Build and operating environments agree again, and the drift is gone"
+    pane: Kali-Demo
+    run: "smg drift"
+    expect: "No drift"
+    retry: {every: 5, times: 12}
+    hold: 8
+
+  - desc: "What the supply chain is protecting. The OTA agent refuses an update whose payload was changed after it was signed: the digest no longer matches the signed manifest"
+    pane: Mac
+    run: "cd ~/sbom-governance-demo-build/ota-agent && clear && make run-tampered 2>&1 | grep -v '^rm\\|^echo\\|^OTA\\|^make'"
+    expect: "REFUSED"
+    timeout: 120
+    hold: 10
+  - desc: "And a signed update that fails its health check is rolled back: the bash hook exits non-zero, so the vehicle keeps the slot it was running. This hook is why the Mac declined a bash with a known CVE"
+    pane: Mac
+    run: "clear && make run-unhealthy 2>&1 | grep -v '^OTA\\|^make'"
+    expect: "ROLLED BACK"
+    timeout: 120
+    hold: 12
+
+# demo/director reset 08: the library is back at 1.0.0, built and installed.
+undo:
+  - desc: "Kali: library version back to 1.0.0, rebuilt and installed"
+    pane: Kali-Demo
+    run: "cd ~/sbom-governance-demo-build/telematics && git checkout libj1939dec/VERSION && make >/dev/null 2>&1 && make install >/dev/null 2>&1; cat libj1939dec/VERSION"
+    expect: "(?m)^1\\.0\\.0$"
+    timeout: 400
+  - desc: "Check: no drift on Kali"
+    pane: Kali-Demo
+    run: "~/sbom-meta-governance/.venv/bin/smg drift"
+    expect: "No drift"
+    retry: {every: 5, times: 12}
