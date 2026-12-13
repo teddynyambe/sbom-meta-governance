@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
@@ -20,6 +21,7 @@ from . import __version__
 from .model import component_iri
 
 MAX_NODES = 400
+MAX_VULN_NODES = 3        # vulnerabilities drawn as nodes for one component, worst first
 
 
 def graph_view(store, focus: str = "", depth: int = 1, offers: list | None = None) -> dict:
@@ -148,8 +150,43 @@ def graph_view(store, focus: str = "", depth: int = 1, offers: list | None = Non
             in_use = str(component_iri(offer["component"], offer["in_use"])) if offer["in_use"] else None
             for user in users or ([in_use] if in_use in nodes else []):
                 edge(user, offered, "declined" if offer["declined"] else "available, not adopted")
+        # Vulnerability reports, drawn as the ontology holds them. A component is never linked
+        # to a vulnerability directly: a ComponentVulnerabilityMatch stands between them and
+        # carries how the match was made and its exploitability (VEX) status.
+        reported = {n["id"]: n for n in nodes.values() if n.get("vulns")}
+        if reported:
+            rows = store.query("""SELECT DISTINCT ?match ?component ?vuln ?id ?method ?status WHERE {
+                ?match a ssc:ComponentVulnerabilityMatch ; ssc:matchesComponent ?component ;
+                       ssc:matchesVulnerability ?vuln .
+                ?vuln rdfs:label ?id .
+                OPTIONAL { ?match ssc:matchMethod ?method }
+                OPTIONAL { ?match ssc:hasVEXStatus ?vex . ?vex ssc:vexStatus ?status } }""")["rows"]
+            for match, component, vuln, cve, method, status in sorted(rows, key=lambda r: str(r)):
+                node = reported.get(component)
+                known = {v["id"]: v for v in (node or {}).get("vulns", [])}
+                shown = [v["id"] for v in sorted(known.values(), key=lambda v: -float(v.get("score") or 0))]
+                if node is None or cve not in shown[:MAX_VULN_NODES]:
+                    continue                    # the badge on the component still counts the rest
+                node["vuln_nodes"] = True
+                nodes.setdefault(vuln, {"id": vuln, "label": cve, "type": "Vulnerability", "cve": cve,
+                                        "severity": known[cve].get("severity"), "score": known[cve].get("score"),
+                                        "kinds": [], "sources": []})
+                nodes.setdefault(match, {"id": match, "label": "match", "type": "ComponentVulnerabilityMatch",
+                                         "cve": cve, "component": node["label"],
+                                         "method": _words(method), "vex_status": _words(status),
+                                         "kinds": [], "sources": []})
+                edge(match, component, "matchesComponent")
+                edge(match, vuln, "matchesVulnerability")
         return {"nodes": list(nodes.values()), "edges": edges, "total_components": total,
                 "truncated": truncated, "focus": focus}
+
+
+def _words(iri: str | None) -> str:
+    """ssc#NormalizedNameVersion -> 'normalized name version'."""
+    if not iri:
+        return ""
+    local = iri.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+    return re.sub(r"(?<=[a-z])(?=[A-Z])", " ", local).lower()
 
 
 def component_detail(store, name: str) -> dict:

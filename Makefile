@@ -14,7 +14,7 @@ install:
 	@echo "Then configure this site with: smg init --help"
 
 ui:
-	$(VENV)/bin/pip install --quiet "git+https://github.com/teddynyambe/sbom-meta-governance-ui.git"
+	$(VENV)/bin/pip install --quiet --upgrade "git+https://github.com/teddynyambe/sbom-meta-governance-ui.git"
 	@echo "Graph viewer installed. Restart the daemon, then: smg ui"
 
 test:

@@ -297,6 +297,20 @@ def test_sbom_carries_vulnerabilities(build, tmp_path):
     assert vuln["affects"] == [{"ref": "pkg:generic/bash@5.1"}] and vuln["analysis"]["state"] == "in_triage"
     assert [r["id"] for r in store.vulnerabilities("bash")] == ["CVE-2022-3715"]
 
+    # The viewer draws the report as the ontology holds it: component <- match -> vulnerability,
+    # joined by the two properties, never by a direct edge.
+    from smg.api import graph_view
+    view = graph_view(store, focus="bash")
+    kinds = {n["type"]: n for n in view["nodes"]}
+    bash = next(n for n in view["nodes"] if n.get("name") == "bash")
+    match, cve = kinds["ComponentVulnerabilityMatch"], kinds["Vulnerability"]
+    assert cve["label"] == "CVE-2022-3715" and cve["severity"] == "high"
+    assert match["vex_status"] == "under investigation" and match["method"] == "normalized name version"
+    links = {(e["from"], e["to"], e["type"]) for e in view["edges"]}
+    assert (match["id"], bash["id"], "matchesComponent") in links
+    assert (match["id"], cve["id"], "matchesVulnerability") in links
+    assert not any(e["from"] == bash["id"] and e["to"] == cve["id"] for e in view["edges"])
+
 
 # -- adapters as definition files, chains and the store --------------------------------------
 def test_bundled_adapters_are_valid_and_indexed():
