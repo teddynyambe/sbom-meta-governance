@@ -28,7 +28,7 @@ steps:
     hold: 8
   - desc: "Both other sites can reach the authority and are shown the same root fingerprint (the Mac through its SSH tunnel). The log records each connection"
     together:
-      - {pane: Mac, run: "clear && curl -sk {{ca_url_local}}/ca/v1/root | grep -oE '[0-9a-f]{64}'", expect: "{{ca_fingerprint}}", timeout: 30}
+      - {pane: Mac, run: "(nc -z -w 3 localhost 8455 2>/dev/null || {{mac_tunnel}}) && clear && curl -sk {{ca_url_local}}/ca/v1/root | grep -oE '[0-9a-f]{64}'", expect: "{{ca_fingerprint}}", timeout: 30}
       - {pane: Kali-Demo, run: "clear && curl -sk {{ca_url}}/ca/v1/root | grep -oE '[0-9a-f]{64}'", expect: "{{ca_fingerprint}}", timeout: 30}
     hold: 8
 

@@ -1,8 +1,10 @@
 title: "Stage 6: upgrade - the platform supplier builds a new bash; each consumer is offered it and decides"
 steps:
-  - desc: "Start in the checkout with smg on the PATH and a clear screen"
-    panes: [Mac, Daily-Server, Kali-Demo]
-    run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"
+  - desc: "Start in the checkout with smg on the PATH and a clear screen (the Mac reopens its SSH tunnel to Daily-Server if it has dropped)"
+    together:
+      - {pane: Mac, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && (nc -z -w 3 localhost 8453 2>/dev/null || {{mac_tunnel}}) && clear", timeout: 40}
+      - {pane: Daily-Server, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"}
+      - {pane: Kali-Demo, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"}
     hold: 1
   - desc: "Daily-Server: enter the Yocto build environment"
     pane: Daily-Server
@@ -18,8 +20,8 @@ steps:
     hold: 4
   - desc: "Daily-Server's daemon saw the build change by itself: the change log records the new version, and drift shows the image deployed on devices is still the old one"
     pane: Daily-Server
-    run: "clear && smg changes | grep ' bash 5' && smg drift | head -3"
-    expect: "5\\.2\\.21 -> 5\\.2\\.37[\\s\\S]*5\\.2\\.37"
+    run: "clear && smg changes | grep ' bash 5' | tail -1 && smg drift | head -3"
+    expect: "5\\.2\\.21 -> 5\\.2\\.37\\s[\\s\\S]*bash +5\\.2\\.37 +5\\.2\\.21"
     retry: {every: 10, times: 12}
     hold: 10
 

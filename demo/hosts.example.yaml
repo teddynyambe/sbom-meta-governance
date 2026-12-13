@@ -25,6 +25,8 @@ vars:
   ca_url: https://ca.example.org:8455
   ca_url_local: https://localhost:8455
   # Stage 4. The address the Mac uses for the producer when it reaches it through an SSH tunnel.
+  # The command that opens the Mac's SSH tunnels. Stages run it when the tunnel is down.
+  mac_tunnel: "ssh -f -N -o ServerAliveInterval=30 -L 8453:localhost:8453 -L 8455:localhost:8455 build-server"
   mac_server_url: https://localhost:8453
 
 # Pacing for every run, unless --type-delay or --hold is given on the command line.

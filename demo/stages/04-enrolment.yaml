@@ -1,8 +1,10 @@
 title: "Stage 4: enrolment - each site gets a certificate from the authority and learns its peers from the directory"
 steps:
-  - desc: "Start in the checkout with smg on the PATH and a clear screen. Keep an eye on the CA-Log pane throughout this stage"
-    panes: [Mac, Daily-Server, Kali-Demo]
-    run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"
+  - desc: "Start in the checkout with smg on the PATH and a clear screen (the Mac reopens its SSH tunnel if it has dropped). Keep an eye on the CA-Log pane throughout this stage"
+    together:
+      - {pane: Mac, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && (nc -z -w 3 localhost 8453 2>/dev/null || {{mac_tunnel}}) && clear", timeout: 40}
+      - {pane: Daily-Server, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"}
+      - {pane: Kali-Demo, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"}
     hold: 1
 
   - desc: "The operator allows each site to enrol: one token per site name, good for one use within 24 hours. The operator passes each token and the root fingerprint to that site's owner. The log shows TOKEN"
