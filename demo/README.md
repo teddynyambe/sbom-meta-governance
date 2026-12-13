@@ -4,8 +4,9 @@ Runs the whole demonstration from one terminal, for recording. It types each com
 tmux pane, one pane per site, waits for the shell prompt to come back, and checks the output
 before it goes on. The panes are real shells: the commands run on the real sites.
 
-What the demonstration shows is described in [docs/DEMO.md](../docs/DEMO.md). This page is
-about driving it.
+What each stage shows, and the terms it uses, are explained in [WALKTHROUGH.md](WALKTHROUGH.md).
+The commands with their expected output are in [docs/DEMO.md](../docs/DEMO.md). This page is
+about driving the stages.
 
 ## The three sites
 
