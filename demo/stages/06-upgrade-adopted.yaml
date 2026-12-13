@@ -1,0 +1,59 @@
+title: "Stage 6: upgrade - the platform supplier builds a new bash; each consumer is offered it and decides"
+steps:
+  - desc: "Start in the checkout with smg on the PATH and a clear screen"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"
+    hold: 1
+  - desc: "Daily-Server: enter the Yocto build environment"
+    pane: Daily-Server
+    run: "cd ~/uthp-dev/Yocto && source oe-init-build-env build >/dev/null && clear && pwd"
+    expect: "Yocto/build"
+    hold: 2
+
+  - desc: "The platform supplier moves bash from 5.2.21 to 5.2.37: one line in the build configuration, then bitbake rebuilds the package. Nothing is told to smg"
+    pane: Daily-Server
+    run: "echo 'PREFERRED_VERSION_bash = \"5.2.37\"' >> conf/local.conf && bitbake -c clean bash && bitbake bash"
+    expect: "all succeeded|didn't need to be rerun"
+    timeout: 2400
+    hold: 4
+  - desc: "Daily-Server's daemon saw the build change by itself: the change log records the new version, and drift shows the image deployed on devices is still the old one"
+    pane: Daily-Server
+    run: "clear && smg changes | grep ' bash 5' && smg drift | head -3"
+    expect: "5\\.2\\.21 -> 5\\.2\\.37[\\s\\S]*5\\.2\\.37"
+    retry: {every: 10, times: 12}
+    hold: 10
+
+  - desc: "Within the refresh interval both consumers learn of it. Their dependency does NOT change: the new version is an offer, shown with any vulnerability the supplier's build reported for it"
+    together:
+      - {pane: Mac, run: "clear && smg offers", expect: "builds bash 5\\.2\\.37"}
+      - {pane: Kali-Demo, run: "clear && smg offers", expect: "builds bash 5\\.2\\.37"}
+    retry: {every: 10, times: 12}
+    hold: 10
+  - desc: "Open the Mac's graph viewer"
+    pane: Mac
+    run: "smg ui"
+    hold: 1
+  - pause: "In the browser: search for bash. The solid edge still leads to 5.2.21; a green dashed edge leads to a hollow node, bash 5.2.37 (offered), and the Decisions panel lists it"
+
+  - desc: "A person at each site decides. Here both adopt: only now does each site's component depend on bash 5.2.37"
+    together:
+      - {pane: Mac, run: "clear && smg adopt bash && smg show bash", expect: "Adopted bash 5\\.2\\.37[\\s\\S]*in use +5\\.2\\.37"}
+      - {pane: Kali-Demo, run: "clear && smg adopt bash && smg show bash", expect: "Adopted bash 5\\.2\\.37[\\s\\S]*in use +5\\.2\\.37"}
+    hold: 10
+
+# demo/director reset 06: the supplier builds 5.2.21 again and both consumers return to it.
+undo:
+  - desc: "Daily-Server: enter the Yocto build environment"
+    pane: Daily-Server
+    run: "cd ~/uthp-dev/Yocto && source oe-init-build-env build >/dev/null && pwd"
+    expect: "Yocto/build"
+  - desc: "Daily-Server: remove the version line and rebuild bash at 5.2.21"
+    pane: Daily-Server
+    run: "sed -i '/PREFERRED_VERSION_bash/d' conf/local.conf && bitbake -c clean bash && bitbake bash"
+    expect: "all succeeded|didn't need to be rerun"
+    timeout: 2400
+  - desc: "Both consumers: take 5.2.21 back as the version in use (it arrives as an offer if 5.2.37 had been adopted)"
+    together:
+      - {pane: Mac, run: "~/sbom-meta-governance/.venv/bin/smg adopt bash >/dev/null 2>&1; ~/sbom-meta-governance/.venv/bin/smg federate status", expect: "bash +fresh +5\\.2\\.21 +same"}
+      - {pane: Kali-Demo, run: "~/sbom-meta-governance/.venv/bin/smg adopt bash >/dev/null 2>&1; ~/sbom-meta-governance/.venv/bin/smg federate status", expect: "bash +fresh +5\\.2\\.21 +same"}
+    retry: {every: 10, times: 18}
