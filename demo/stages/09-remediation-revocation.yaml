@@ -1,0 +1,71 @@
+title: "Stage 9: closing the loop - the supplier answers the declines with a fixed build, and the authority removes a site"
+steps:
+  - desc: "Start in the checkout with smg on the PATH and a clear screen (the Mac reopens its SSH tunnel to Daily-Server if it has dropped)"
+    together:
+      - {pane: Mac, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && (nc -z -w 3 localhost 8453 2>/dev/null || {{mac_tunnel}}) && clear", timeout: 40}
+      - {pane: Daily-Server, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && cd ~/uthp-dev/Yocto && source oe-init-build-env build >/dev/null && clear"}
+      - {pane: Kali-Demo, run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"}
+    hold: 1
+
+  - desc: "Both consumers declined bash 5.1. The platform supplier answers by building the fixed release again, 5.2.37"
+    pane: Daily-Server
+    run: "sed -i 's/^PREFERRED_VERSION_bash.*/PREFERRED_VERSION_bash = \"5.2.37\"/' conf/local.conf && bitbake -c clean bash && bitbake bash"
+    expect: "all succeeded|didn't need to be rerun"
+    timeout: 2400
+    hold: 5
+  - desc: "No one at the consumers does anything. The supplier now builds the version they use, so nothing waits for a decision, and no vulnerability is reported for the version in use"
+    together:
+      - {pane: Mac, run: "clear && smg federate status", expect: "bash +fresh +5\\.2\\.37 +same"}
+      - {pane: Kali-Demo, run: "clear && smg federate status", expect: "bash +fresh +5\\.2\\.37 +same"}
+    retry: {every: 10, times: 12}
+    hold: 10
+
+  - desc: "Last: trust can be withdrawn. The operator of the authority revokes the telematics supplier. The log shows REVOKED"
+    pane: Daily-Server
+    run: "cd ~/sbom-meta-governance && clear && docker compose -f ca/docker-compose.yml exec ca smg ca revoke kali-demo"
+    expect: "kali-demo"
+    timeout: 60
+    hold: 8
+  - desc: "Within a minute every site learns it from the directory. Kali's certificate file has not changed, but its standing is REVOKED; the Mac no longer has Kali as a peer and will not talk to it"
+    together:
+      - {pane: Kali-Demo, run: "clear && smg ca status | head -8", expect: "REVOKED"}
+      - {pane: Mac, run: "clear && smg ca status | tail -3; smg federate hello kali-demo", expect: "unknown_peer|not a peer|no peer", fail_ok: maybe, timeout: 40}
+    retry: {every: 10, times: 12}
+    hold: 12
+  - desc: "What the Mac received from Kali before the revocation stays in its graph, with its origin and issue time, and is no longer refreshed. The dependency on the platform supplier is untouched"
+    pane: Mac
+    run: "clear && smg federate status"
+    expect: "telematics-agent[^\\n]*unknown_peer"
+    retry: {every: 10, times: 9}
+    hold: 12
+
+# demo/director reset 09: Kali is enrolled again with a new certificate, and the supplier
+# builds bash 5.1 again (the end of stage 8).
+undo:
+  - desc: "The authority: a new one-time token for kali-demo"
+    pane: Daily-Server
+    run: "cd ~/sbom-meta-governance && docker compose -f ca/docker-compose.yml exec ca smg ca token kali-demo | head -2"
+    expect: "Enrolment token for site 'kali-demo'"
+    capture:
+      token_kali: "site 'kali-demo'[^\\n]*\\n\\s+(\\S+)"
+    timeout: 60
+  - desc: "Kali: join again and restart the daemon"
+    pane: Kali-Demo
+    run: "~/sbom-meta-governance/.venv/bin/smg ca join {{ca_url}} --token {{token_kali}} --fingerprint {{ca_fingerprint}} --san kali-demo.colostate.edu --organization \"Colorado State University\" --unit \"Systems Cyber\" --country US && ~/sbom-meta-governance/.venv/bin/smg service install"
+    expect: "issued by the authority"
+    timeout: 90
+  - desc: "Check: Kali's standing is valid and the Mac has it as a peer again"
+    together:
+      - {pane: Kali-Demo, run: "~/sbom-meta-governance/.venv/bin/smg ca status | head -8", expect: "VALID"}
+      - {pane: Mac, run: "~/sbom-meta-governance/.venv/bin/smg federate hello kali-demo && ~/sbom-meta-governance/.venv/bin/smg federate status", expect: "telematics-agent +fresh", fail_ok: maybe, timeout: 40}
+    retry: {every: 10, times: 18}
+  - desc: "Daily-Server: back to bash 5.1 and rebuild"
+    pane: Daily-Server
+    run: "cd ~/uthp-dev/Yocto && source oe-init-build-env build >/dev/null && sed -i 's/^PREFERRED_VERSION_bash.*/PREFERRED_VERSION_bash = \"5.1\"/' conf/local.conf && bitbake -c clean bash && bitbake bash"
+    expect: "all succeeded|didn't need to be rerun"
+    timeout: 2400
+  - desc: "Both consumers: decline 5.1 again (a decision is dropped when the offer it was about goes away)"
+    together:
+      - {pane: Mac, run: "~/sbom-meta-governance/.venv/bin/smg decline bash --reason \"CVE-2022-3715 is unpatched in 5.1, and this bash would run our update hooks\"", expect: "Declined bash 5\\.1", fail_ok: maybe}
+      - {pane: Kali-Demo, run: "~/sbom-meta-governance/.venv/bin/smg decline bash --reason \"CVE-2022-3715 is unpatched in 5.1\"", expect: "Declined bash 5\\.1", fail_ok: maybe}
+    retry: {every: 10, times: 18}

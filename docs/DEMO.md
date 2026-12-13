@@ -3,6 +3,9 @@
 Prerequisite: both sites installed as described in [INSTALL.md](INSTALL.md), including the demo
 layer on Site A (step A4) and `cve-check` enabled in the Yocto build.
 
+To run the demonstration on three sites from one terminal, for recording, see the demo
+director: [demo/README.md](../demo/README.md).
+
 The sites play three roles from heavy-vehicle software:
 
 | Site | Role | Builds | Gets from another site |

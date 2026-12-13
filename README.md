@@ -67,6 +67,7 @@ smg ui                  # open the graph viewer
 |---|---|
 | [docs/INSTALL.md](docs/INSTALL.md) | two sites, step by step: a Yocto producer and a laptop consumer |
 | [docs/DEMO.md](docs/DEMO.md) | the demonstration script, with expected output |
+| [demo/README.md](demo/README.md) | the demo director: runs the demonstration on three sites from one terminal, for recording |
 | [docs/THIRD-SITE.md](docs/THIRD-SITE.md) | a third site that both asks and answers, with a C + Python build |
 | [docs/ADAPTERS.md](docs/ADAPTERS.md) | adapters: using, chaining, writing and sharing them |
 | [docs/CA.md](docs/CA.md) | the certificate authority: one root of trust, enrolment, directory, logs |
