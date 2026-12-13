@@ -32,3 +32,15 @@ vars:
 # Pacing for every run, unless --type-delay or --hold is given on the command line.
 # type_delay: 0.02     # seconds between typed characters; 0 types a command at once
 # hold: 2              # seconds a result stays on screen before the next step of an automatic run
+
+# `demo/director connect` (and the k key): tunnels are closed and opened again, panes whose
+# connection was lost are reconnected, and each health command is run on this machine and
+# reported. A pane's optional "resume" is typed into it after it is reconnected, for example to
+# return to the checkout:  Kali-Demo: {ssh: user@host, resume: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH; clear"}
+# tunnels:
+#   - name: to the build server
+#     close: "pkill -f 'ssh -f -N .*8453:localhost:8453'"
+#     open: "{{mac_tunnel}}"
+#     check: "nc -z -w 3 localhost 8453"
+# health:
+#   - {name: "daemon on this machine", run: "~/sbom-meta-governance/.venv/bin/smg status | head -1", show: true}

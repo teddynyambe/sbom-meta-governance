@@ -8,6 +8,8 @@
     demo/director run 01 --auto          run a stage without stopping, for recording
                                          (space bar pauses and continues, q stops)
     demo/director clear                  clear every pane's screen
+    demo/director connect                after a break: reopen the SSH tunnels, reconnect panes whose
+                                         connection was lost, and report on the services
     demo/director reset all              remove the installation from every site, to start again
     demo/director reset 02               undo one stage (its `undo:` steps); it must be the latest
                                          stage run, so 01 cannot be reset while 02 is in place
@@ -28,10 +30,10 @@ The director types a command, waits for the shell's prompt to come back, and che
 output against the text the step expects. A step that fails stops the run.
 
 Keys while a stage runs (in the director's window):
-    manual     Enter = run the step, s = skip it, c = clear the panes, r = reset every site and
-               start again from the first stage, q = quit
-    --auto     space bar = pause and continue, c = clear the panes, r = reset and start again,
-               q = stop; a key takes effect when the current step ends
+    manual     Enter = run the step, s = skip it, c = clear the panes, k = check connections
+               (the same as `connect`), r = reset every site and start again, q = quit
+    --auto     space bar = pause and continue, c = clear the panes, k = check connections,
+               r = reset and start again, q = stop; a key takes effect when the current step ends
 
 A stage is a YAML file in demo/stages/. Nothing but commands is typed into the panes; what a
 step is for is its `desc`, shown in green in the director's window as "#### 3/16 ...".
@@ -103,9 +105,10 @@ class Keyboard:
     pauses and continues, q stops. A pause takes effect between steps; a command that is
     already running finishes first."""
 
-    def __init__(self, enabled: bool):
+    def __init__(self, enabled: bool, hosts: dict | None = None):
         self.enabled = enabled and sys.stdin.isatty()
         self.saved = None
+        self.hosts = hosts or {}
 
     def __enter__(self):
         if self.enabled:
@@ -145,11 +148,13 @@ class Keyboard:
             key = self.pressed(0.2 if paused else min(0.1, max(0.0, deadline - time.monotonic()))).lower()
             if key == " ":
                 paused = not paused
-                print("      PAUSED   space bar = continue, c = clear the panes, r = reset and start again, "
-                      "q = stop" if paused else "      continuing", flush=True)
+                print("      PAUSED   space bar = continue, c = clear the panes, k = check connections, "
+                      "r = reset and start again, q = stop" if paused else "      continuing", flush=True)
                 deadline = time.monotonic()      # the result was on screen for the whole pause
             elif key == "c" and found:
                 clear_panes(found)
+            elif key == "k" and found:
+                reconnect(self.hosts, found, load_vars(self.hosts))
             elif key == "r":
                 if confirm_reset(self.line):
                     raise Restart()
@@ -307,6 +312,77 @@ def shell_setup(name: str) -> str:
 
 # ---------------------------------------------------------------- commands
 
+def pane_command(conf: dict | None) -> str:
+    """The command a pane runs: a plain bash here, or one on the pane's host over ssh. The
+    keep-alive options make ssh give up on a dead connection within a minute, so a pane whose
+    connection was lost ends (and can be reconnected) instead of sitting frozen."""
+    ssh = (conf or {}).get("ssh")
+    shell = "bash --norc --noprofile"
+    if ssh:
+        return f"ssh -t -o ServerAliveInterval=15 -o ServerAliveCountMax=3 {ssh} {shell}"
+    return f"env BASH_SILENCE_DEPRECATION_WARNING=1 {shell}"
+
+
+def local(command: str, timeout: float = 30) -> tuple[bool, str]:
+    """Run a command on this machine, outside the panes. Returns (succeeded, its last line)."""
+    try:
+        done = subprocess.run(["bash", "-c", command], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, "no answer"
+    lines = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+    return done.returncode == 0, (lines[-1].strip() if lines else "")
+
+
+def reconnect(hosts: dict, found: dict, values: dict, fresh: bool = False) -> bool:
+    """Reopen the SSH tunnels, reconnect panes whose connection was lost, and report on the
+    services. Returns False if a pane could not be brought back."""
+    print()
+    for tunnel in hosts.get("tunnels") or []:
+        if tunnel.get("close"):
+            local(fill(tunnel["close"], values))
+        ok, said = local(fill(tunnel["open"], values), 40)
+        ok = ok and (not tunnel.get("check") or local(fill(tunnel["check"], values))[0])
+        print(f"  {'reopened' if ok else 'FAILED  '}     tunnel: {tunnel.get('name', '')}" + ("" if ok else f"   ({said})"))
+    good = True
+    for name, conf in hosts["panes"].items():
+        pane = found.get(name)
+        if pane is None:
+            print(f"  MISSING      pane {name}")
+            good = False
+            continue
+        dead = tmux("display-message", "-p", "-t", pane, "#{pane_dead}", check=False).strip() == "1"
+        if not dead and not (fresh and (conf or {}).get("ssh")):
+            leave_scrollback(pane)
+            print(f"  connected    pane {name}")
+            continue
+        tmux("respawn-pane", "-k", "-t", pane, pane_command(conf))
+        time.sleep(1.0)
+        tmux("send-keys", "-t", pane, "-l", "--", shell_setup(name))
+        tmux("send-keys", "-t", pane, "Enter")
+        if wait_prompt(name, pane, 25) is None:
+            print(f"  FAILED       pane {name}: no prompt (is the host reachable? is the ssh key loaded: ssh-add)")
+            good = False
+            continue
+        print(f"  reconnected  pane {name}")
+        if (conf or {}).get("resume"):
+            type_into(pane, fill(conf["resume"], values), 0)
+    checks = hosts.get("health") or []
+    if checks:
+        print()
+    for check in checks:
+        ok, said = local(fill(check["run"], values), float(check.get("timeout", 30)))
+        print(f"  {'ok ' if ok else 'NO '}  {check['name']}" + (f"   {said[:90]}" if said and (not ok or check.get("show")) else ""))
+    print()
+    return good
+
+
+def cmd_connect(args, hosts) -> None:
+    found = session_panes(hosts)
+    if not reconnect(hosts, found, load_vars(hosts), fresh=args.fresh):
+        raise Stop("Not every pane could be reconnected.")
+    print("Continue where you were: demo/director status")
+
+
 COLORS = ["colour39", "colour214", "colour170", "colour40"]     # blue, orange, purple, green
 
 
@@ -328,9 +404,7 @@ def cmd_layout(args, hosts) -> None:
     order = list(conf)
 
     def start(name: str) -> str:
-        ssh = (conf[name] or {}).get("ssh")
-        shell = "bash --norc --noprofile"
-        return f"ssh -t {ssh} {shell}" if ssh else f"env BASH_SILENCE_DEPRECATION_WARNING=1 {shell}"
+        return pane_command(conf[name])
 
     top = hosts.get("top", order[:-1])
     bottom = hosts.get("bottom", order[-1])
@@ -550,9 +624,9 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
         if input("Type yes to continue: ").strip().lower() != "yes":
             raise Stop("Not confirmed.")
     if auto:
-        print("Space bar = pause and continue, c = clear the panes, r = reset every site and start again, "
-              "q = stop.\nA key takes effect when the current step ends.\n")
-    with Keyboard(auto) as keys:
+        print("Space bar = pause and continue, c = clear the panes, k = check connections, "
+              "r = reset every site and start again, q = stop.\nA key takes effect when the current step ends.\n")
+    with Keyboard(auto, getattr(args, 'hosts', None)) as keys:
         for number, step in enumerate(steps, 1):
             if number < start:
                 continue
@@ -563,8 +637,11 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
                 undo or note_progress(path.stem, number, len(steps))
                 continue
             while not auto:
-                answer = input("      Enter = run, s = skip, c = clear the panes, r = reset and start again, "
-                               "q = quit: ").strip().lower()
+                answer = input("      Enter = run, s = skip, c = clear the panes, k = check connections, "
+                               "r = reset and start again, q = quit: ").strip().lower()
+                if answer == "k":
+                    reconnect(args.hosts, found, values)
+                    continue
                 if answer == "c":
                     clear_panes(found)
                     continue
@@ -715,6 +792,10 @@ def main() -> None:
     sub.add_parser("vars").set_defaults(func=cmd_vars)
     sub.add_parser("close").set_defaults(func=cmd_close)
     sub.add_parser("clear").set_defaults(func=cmd_clear)
+    connect = sub.add_parser("connect")
+    connect.add_argument("--fresh", action="store_true",
+                         help="reconnect every ssh pane, also those that still look connected")
+    connect.set_defaults(func=cmd_connect)
     reset = sub.add_parser("reset")
     reset.add_argument("what", nargs="?", help="'all', or a stage number to undo just that stage, e.g. 02")
     reset.set_defaults(func=cmd_reset, auto=True)
@@ -736,6 +817,7 @@ def main() -> None:
             args.type_delay = float(hosts.get("type_delay", 0.02))
         if getattr(args, "hold", 0) is None:
             args.hold = float(hosts.get("hold", 2.0))
+        args.hosts = hosts
         args.func(args, hosts)
     except Stop as problem:
         sys.exit(f"\n{problem}")
