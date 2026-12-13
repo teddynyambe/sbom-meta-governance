@@ -13,6 +13,11 @@
                                          stage run, so 01 cannot be reset while 02 is in place
     demo/director run 01 --from 4        start at step 4
     demo/director vars                   values captured so far (tokens, fingerprints)
+
+Pacing, for `run` (manual or --auto) and `reset`:
+    --type-delay 0.005                   seconds between typed characters (default 0.02; 0 = at once)
+    --hold 4                             seconds a result stays on screen in an automatic run (default 2)
+Either can be set once for every run in demo/hosts.yaml:  type_delay: 0.005   hold: 3
     demo/director close                  end the tmux session
 
 Watch (and record) the panes in another terminal window:  tmux attach -r -t smg-demo
@@ -712,18 +717,26 @@ def main() -> None:
     sub.add_parser("clear").set_defaults(func=cmd_clear)
     reset = sub.add_parser("reset")
     reset.add_argument("what", nargs="?", help="'all', or a stage number to undo just that stage, e.g. 02")
-    reset.set_defaults(func=cmd_reset, auto=True, hold=1.0, type_delay=0.0)
+    reset.set_defaults(func=cmd_reset, auto=True)
     run = sub.add_parser("run")
     run.add_argument("stage", help="a stage file's name or its leading number, e.g. 01")
     run.add_argument("--auto", action="store_true", help="do not stop between steps")
     run.add_argument("--from", dest="start", type=int, default=1, metavar="N", help="start at step N")
-    run.add_argument("--hold", type=float, default=2.0, help="seconds between steps with --auto (default 2)")
-    run.add_argument("--type-delay", type=float, default=0.02,
-                     help="seconds between typed characters (default 0.02; 0 types at once)")
     run.set_defaults(func=cmd_run)
+    for command in (run, reset):          # pacing: the same options with and without --auto
+        command.add_argument("--type-delay", type=float, default=None, metavar="SECONDS",
+                             help="pause between typed characters (default 0.02, or type_delay in "
+                                  "hosts.yaml; 0 types at once)")
+        command.add_argument("--hold", type=float, default=None, metavar="SECONDS",
+                             help="pause between steps of an automatic run (default 2, or hold in hosts.yaml)")
     args = parser.parse_args()
     try:
-        args.func(args, load_hosts())
+        hosts = load_hosts()
+        if getattr(args, "type_delay", 0) is None:
+            args.type_delay = float(hosts.get("type_delay", 0.02))
+        if getattr(args, "hold", 0) is None:
+            args.hold = float(hosts.get("hold", 2.0))
+        args.func(args, hosts)
     except Stop as problem:
         sys.exit(f"\n{problem}")
     except KeyboardInterrupt:
