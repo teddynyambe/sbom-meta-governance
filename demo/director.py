@@ -689,6 +689,25 @@ def cmd_run(args, hosts) -> None:
     found = session_panes(hosts)
     path, start = stage_file(args.stage), args.start
     values = load_vars(hosts)
+    if start == 1 and path.stem in progress().get("done", []) and not path.name.startswith("00"):
+        # Most stages change the sites, so a second run starts from the wrong state and fails
+        # part-way. Say so before anything is typed.
+        print(f"\n{path.stem} has already been run to the end, and the sites are in the state it left.\n"
+              f"Running it again from that state usually fails part-way.")
+        answer = input(f"  u = undo it first, then run it (demo/director reset {path.stem[:2]})\n"
+                       f"  a = run it again anyway\n  q = quit\nChoose: ").strip().lower() if sys.stdin.isatty() else "a"
+        if answer == "u":
+            later = sorted(n for n in progress().get("done", []) + [progress().get("stage") or ""] if n > path.stem)
+            if later:
+                raise Stop(f"A later stage is in place ({', '.join(later)}). Undo the latest first: "
+                           f"demo/director reset {later[-1][:2]}")
+            stage = yaml.safe_load(path.read_text())
+            if not stage.get("undo"):
+                raise Stop(f"{path.stem} has no undo steps.")
+            run_stage(path, found, values, args, auto=True, undo=True)
+            forget_stage(path.stem)
+        elif answer != "a":
+            raise Stop("Nothing was run.")
     while True:
         try:
             run_stage(path, found, values, args, start=start, auto=args.auto)

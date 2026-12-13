@@ -14,7 +14,7 @@ steps:
     hold: 5
   - desc: "Kali's daemon saw the build: the change is logged, and drift shows the library installed on this host is still the old one"
     pane: Kali-Demo
-    run: "clear && smg changes | grep libj1939dec | tail -1 && smg drift"
+    run: "clear && smg changes | grep 'build .*libj1939dec' | tail -1 && smg drift"
     expect: "1\\.0\\.0 -> 1\\.1\\.0[\\s\\S]*libj1939dec +1\\.1\\.0 +1\\.0\\.0"
     retry: {every: 5, times: 12}
     hold: 10
