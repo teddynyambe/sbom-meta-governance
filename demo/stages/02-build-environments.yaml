@@ -10,18 +10,15 @@ steps:
     expect: "python-requirements"
     hold: 5
 
-  - desc: "Daily-Server, the platform supplier: one Yocto build. --san is the name other sites reach it by, so it will listen"
-    pane: Daily-Server
-    run: "smg init --site daily-server --san daily-server.research.colostate.edu --name yocto --adapter yocto --build-dir ~/uthp-dev/Yocto/build --machine uthp --image core-image-uthp"
-    hold: 6
-  - desc: "Kali-Demo, the telematics supplier: one build environment made by two build systems, watched by a chain of three adapters. It also listens"
-    pane: Kali-Demo
-    run: "P=~/sbom-governance-demo-build/telematics; smg init --site kali-demo --san kali-demo.colostate.edu --name telematics --adapter manifest --manifest $P/libj1939dec/sbom-manifest.yaml --adapter manifest --manifest $P/telematics-agent/sbom-manifest.yaml --adapter python-requirements --param dir=$P/telematics-agent"
-    hold: 6
-  - desc: "Mac, the fleet integrator: the OTA agent, described by its manifest. No --san: this site only asks, it does not listen"
-    pane: Mac
-    run: "smg init --site mac --name ota-agent --adapter manifest --manifest ~/sbom-governance-demo-build/ota-agent/sbom-manifest.yaml"
-    hold: 6
+  - desc: "Tell each site what it builds, all three at the same time. Daily-Server (platform supplier): one Yocto build. Kali-Demo (telematics supplier): two build systems watched by a chain of three adapters. Mac (fleet integrator): the OTA agent's manifest. --san is the name other sites reach a site by; the Mac has none, so it only asks and does not listen"
+    together:
+      - pane: Daily-Server
+        run: "smg init --site daily-server --san daily-server.research.colostate.edu --name yocto --adapter yocto --build-dir ~/uthp-dev/Yocto/build --machine uthp --image core-image-uthp"
+      - pane: Kali-Demo
+        run: "P=~/sbom-governance-demo-build/telematics; smg init --site kali-demo --san kali-demo.colostate.edu --name telematics --adapter manifest --manifest $P/libj1939dec/sbom-manifest.yaml --adapter manifest --manifest $P/telematics-agent/sbom-manifest.yaml --adapter python-requirements --param dir=$P/telematics-agent"
+      - pane: Mac
+        run: "smg init --site mac --name ota-agent --adapter manifest --manifest ~/sbom-governance-demo-build/ota-agent/sbom-manifest.yaml"
+    hold: 8
 
   - desc: "What init wrote: the site's configuration file"
     panes: [Mac, Daily-Server, Kali-Demo]
