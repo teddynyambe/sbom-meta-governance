@@ -1,0 +1,62 @@
+title: "Stage 3: authority - one root of trust for the federation, as a service on Daily-Server"
+steps:
+  - desc: "Stop anything still following a log in the CA-Log pane"
+    pane: CA-Log
+    keys: C-c
+  - desc: "Daily-Server hosts the certificate authority. Start in the checkout with a clear screen"
+    panes: [Daily-Server, CA-Log]
+    run: "cd ~/sbom-meta-governance && clear"
+    hold: 1
+  - desc: "The authority is one container: an API port (8455) for sites, and a volume that holds the root key"
+    pane: Daily-Server
+    run: "sed -n '/^services/,$p' ca/docker-compose.yml"
+    expect: "smg-ca-data"
+    hold: 8
+  - desc: "Build and start it. SMG_CA_SANS lists every name and address sites will use to reach it. The root key and certificate are created on this first start"
+    pane: Daily-Server
+    run: "SMG_CA_SANS=\"{{ca_sans}}\" docker compose -f ca/docker-compose.yml up -d --build"
+    expect: "Started|Running"
+    timeout: 900
+    hold: 3
+  - desc: "The container is up and port 8455 is published"
+    pane: Daily-Server
+    run: "clear && docker compose -f ca/docker-compose.yml ps"
+    expect: "8455"
+    hold: 5
+  - desc: "CA-Log: follow the authority's log for the rest of the demonstration. Its first line names the root"
+    pane: CA-Log
+    run: "docker compose -f ca/docker-compose.yml logs -f --tail 20 ca"
+    background: true
+    expect: "authority 'SBOM Governance CA' on https"
+    timeout: 60
+    hold: 5
+  - desc: "The root of trust: its sha256 fingerprint is what a site checks before it sends anything to the authority"
+    pane: Daily-Server
+    run: "docker compose -f ca/docker-compose.yml exec ca smg ca root"
+    expect: "sha256 fingerprint"
+    capture: {ca_fingerprint: "sha256 fingerprint ([0-9a-f]{64})"}
+    hold: 8
+  - desc: "The directory of enrolled sites is empty: nobody has joined"
+    pane: Daily-Server
+    run: "docker compose -f ca/docker-compose.yml exec ca smg ca sites"
+    hold: 5
+  - desc: "Both other sites can reach the authority and are shown the same root fingerprint (the Mac through its SSH tunnel). The log records each connection"
+    together:
+      - {pane: Mac, run: "clear && curl -sk {{ca_url_local}}/ca/v1/root | grep -oE '[0-9a-f]{64}'", expect: "{{ca_fingerprint}}", timeout: 30}
+      - {pane: Kali-Demo, run: "clear && curl -sk {{ca_url}}/ca/v1/root | grep -oE '[0-9a-f]{64}'", expect: "{{ca_fingerprint}}", timeout: 30}
+    hold: 8
+
+# demo/director reset 03: remove the authority and its root key.
+undo:
+  - desc: "Stop following the log"
+    pane: CA-Log
+    keys: C-c
+  - desc: "Remove the authority's container and the volume with its root key"
+    pane: Daily-Server
+    run: "docker compose -f ~/sbom-meta-governance/ca/docker-compose.yml down -v; echo authority removed"
+    expect: "authority removed"
+    timeout: 120
+  - desc: "Check: the container is gone"
+    pane: Daily-Server
+    run: "docker ps | grep -c ca-ca; echo counted"
+    expect: "(?m)^0\\s*\\ncounted"
