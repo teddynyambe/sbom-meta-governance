@@ -470,6 +470,20 @@ def test_sites_enrol_with_an_authority_and_find_each_other(build, tmp_path):
     assert enrollment.sync(cons_cfg) == {"added": ["producer"], "removed": []}
     assert pki.load_peers(cons_state)["producer"]["url"] == prod_cfg["federation"]["public_url"]
 
+    # A daemon that was already running when its site joined has no authority in the
+    # configuration it loaded. It reads the address `smg ca join` wrote, without a restart.
+    import copy
+    import yaml
+    from smg.federation import Federation
+    loaded_before = copy.deepcopy(cons_cfg)
+    del loaded_before["federation"]["ca"]
+    conf_file = tmp_path / "consumer-config.yaml"
+    conf_file.write_text(yaml.safe_dump({"federation": {"ca": {"url": url, "sync": 0}}}))
+    loaded_before["path"] = str(conf_file)
+    running = Federation(loaded_before, store=None, log=lambda m: None)
+    assert running.sync_authority(force=True) is not None
+    assert running.conf["ca"]["url"] == url
+
     producer = Daemon(prod_cfg)
     producer.tick(); producer.tick()
     producer.federation.serve()

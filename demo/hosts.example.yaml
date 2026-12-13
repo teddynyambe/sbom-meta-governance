@@ -24,6 +24,8 @@ vars:
   ca_sans: "ca.example.org 192.0.2.10 localhost 127.0.0.1"
   ca_url: https://ca.example.org:8455
   ca_url_local: https://localhost:8455
+  # Stage 4. The address the Mac uses for the producer when it reaches it through an SSH tunnel.
+  mac_server_url: https://localhost:8453
 
 # Pacing for every run, unless --type-delay or --hold is given on the command line.
 # type_delay: 0.02     # seconds between typed characters; 0 types a command at once

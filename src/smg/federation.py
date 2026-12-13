@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import yaml
 from rdflib import Literal
 from rdflib.namespace import PROV, RDF, RDFS
 
@@ -344,6 +345,18 @@ class Federation:
     def sync_authority(self, force: bool = False) -> dict | None:
         """Bring the peer list in step with the authority's directory, on a timer."""
         conf = self.conf.get("ca") or {}
+        if not conf.get("url") and self.root_path.exists() and self.cfg.get("path"):
+            # `smg ca join` wrote the authority's address after this daemon started: read it now,
+            # so that joining needs no restart.
+            try:
+                saved = yaml.safe_load(Path(self.cfg["path"]).read_text()) or {}
+            except (OSError, yaml.YAMLError):
+                saved = {}
+            conf = (saved.get("federation") or {}).get("ca") or {}
+            if conf.get("url"):
+                self.conf["ca"] = conf
+                self.cfg.setdefault("federation", {})["ca"] = conf
+                self.log(f"joined the authority at {conf['url']}; peers now come from its directory")
         if not conf.get("url") or not self.root_path.exists():
             return None
         if not force and time.time() - self._ca_checked < float(conf.get("sync", 60)):

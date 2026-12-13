@@ -1,0 +1,112 @@
+title: "Stage 4: enrolment - each site gets a certificate from the authority and learns its peers from the directory"
+steps:
+  - desc: "Start in the checkout with smg on the PATH and a clear screen. Keep an eye on the CA-Log pane throughout this stage"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"
+    hold: 1
+
+  - desc: "The operator allows the site 'daily-server' to enrol: a token bound to that name, good for one use within 24 hours. The log shows TOKEN"
+    pane: Daily-Server
+    run: "docker compose -f ca/docker-compose.yml exec ca smg ca token daily-server"
+    expect: "Enrolment token for site 'daily-server'"
+    capture: {token_daily: "for 24 hours\\):\\s+(\\S+)"}
+    hold: 6
+  - desc: "A token for the site 'kali-demo'"
+    pane: Daily-Server
+    run: "clear && docker compose -f ca/docker-compose.yml exec ca smg ca token kali-demo"
+    expect: "Enrolment token for site 'kali-demo'"
+    capture: {token_kali: "for 24 hours\\):\\s+(\\S+)"}
+    hold: 5
+  - desc: "A token for the site 'mac'. The operator passes each token and the root fingerprint to that site's owner"
+    pane: Daily-Server
+    run: "clear && docker compose -f ca/docker-compose.yml exec ca smg ca token mac"
+    expect: "Enrolment token for site 'mac'"
+    capture: {token_mac: "for 24 hours\\):\\s+(\\S+)"}
+    hold: 5
+
+  - desc: "First a refusal: Kali tries to join with a token it made up. The fingerprint matches, so the request is sent, and the authority refuses it. The log shows CSR then REFUSED"
+    pane: Kali-Demo
+    run: "smg ca join {{ca_url}} --token not-a-real-token --fingerprint {{ca_fingerprint}}"
+    expect: "refused"
+    fail_ok: true
+    timeout: 40
+    hold: 8
+
+  - desc: "All three sites join at the same time. Each checks the root fingerprint, sends a certificate signing request with its own subject and its one-time token, and receives a certificate signed by the root. The log shows CSR, ENROLLED and JOINED for each"
+    together:
+      - pane: Daily-Server
+        run: "clear && smg ca join {{ca_url_local}} --token {{token_daily}} --fingerprint {{ca_fingerprint}} --san daily-server.research.colostate.edu --organization \"Colorado State University\" --unit \"Systems Cyber\" --locality \"Fort Collins\" --state Colorado --country US"
+        expect: "issued by the authority"
+        timeout: 60
+      - pane: Kali-Demo
+        run: "clear && smg ca join {{ca_url}} --token {{token_kali}} --fingerprint {{ca_fingerprint}} --san kali-demo.colostate.edu --organization \"Colorado State University\" --unit \"Systems Cyber\" --country US"
+        expect: "issued by the authority"
+        timeout: 60
+      - pane: Mac
+        run: "clear && smg ca join {{ca_url_local}} --token {{token_mac}} --fingerprint {{ca_fingerprint}} --organization \"Colorado State University\" --unit \"Systems Cyber\" --country US"
+        expect: "issued by the authority"
+        timeout: 60
+    hold: 10
+
+  - desc: "The authority's directory now lists three sites, each with its address, subject and certificate"
+    pane: Daily-Server
+    run: "clear && docker compose -f ca/docker-compose.yml exec ca smg ca sites"
+    expect: "kali-demo[\\s\\S]*mac"
+    hold: 8
+  - desc: "A token works once: the one Kali just used is refused the second time"
+    pane: Kali-Demo
+    run: "clear && smg ca join {{ca_url}} --token {{token_kali}} --fingerprint {{ca_fingerprint}}"
+    expect: "refused"
+    fail_ok: true
+    timeout: 40
+    hold: 6
+
+  - desc: "Every site has taken its peers from the directory: no peer file was copied by hand. Each lists the other two as trusted through the authority, and its own standing as valid"
+    together:
+      - {pane: Mac, run: "clear && smg ca status", expect: "daily-server[\\s\\S]*kali-demo"}
+      - {pane: Daily-Server, run: "clear && smg ca status", expect: "kali-demo[\\s\\S]*\\nmac"}
+      - {pane: Kali-Demo, run: "clear && smg ca status", expect: "daily-server[\\s\\S]*\\nmac"}
+    retry: {every: 10, times: 9}
+    hold: 10
+  - desc: "The certificate each site now presents is issued by the authority, with the subject the site asked for"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "clear && smg identity | head -12"
+    expect: "issued by +CN=SBOM Governance CA"
+    hold: 8
+
+  - desc: "A fact of this network: the campus Wi-Fi drops TLS from the Mac to Daily-Server, so the Mac reaches it through an SSH tunnel. The Mac keeps the peer from the directory and overrides only its address"
+    pane: Mac
+    run: "clear && smg peer set daily-server --url {{mac_server_url}}"
+    hold: 6
+  - desc: "Mutually authenticated connections between the sites. Both ends present a certificate that chains to the root and is listed in the directory"
+    together:
+      - {pane: Mac, run: "smg federate hello daily-server && smg federate hello kali-demo", timeout: 40}
+      - {pane: Kali-Demo, run: "clear && smg federate hello daily-server", timeout: 40}
+    hold: 8
+
+# demo/director reset 04: every site back to its self-signed identity with no peers, and an
+# authority with an empty directory (the end of stage 3).
+undo:
+  - desc: "Stop the daemon on every site"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "~/sbom-meta-governance/.venv/bin/smg service uninstall; echo service stopped"
+    expect: "service stopped"
+  - desc: "Each site: put the self-signed certificate back, forget the root, the peers and everything received from them"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "cd ~/.local/share/smg && find . -mindepth 1 -maxdepth 1 ! -name identity -exec rm -rf {} + ; [ -f identity/self-signed.crt ] && mv identity/self-signed.crt identity/tls.crt; rm -f identity/ca.crt; cd ~/sbom-meta-governance"
+  - desc: "Each site: remove the authority's address from the configuration"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "sed -i.bak '/^  ca:$/,$d' ~/.config/smg/config.yaml && rm -f ~/.config/smg/config.yaml.bak; grep -c 'ca:' ~/.config/smg/config.yaml; echo counted"
+    expect: "(?m)^0\\s*\\ncounted"
+  - desc: "The authority: empty the directory and discard unused tokens. The root stays"
+    pane: Daily-Server
+    run: "docker compose -f ca/docker-compose.yml exec ca sh -c 'echo {} > /data/sites.json; echo {} > /data/tokens.json' && docker compose -f ca/docker-compose.yml exec ca smg ca sites"
+    timeout: 60
+  - desc: "Start the daemons again"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "~/sbom-meta-governance/.venv/bin/smg service install"
+    timeout: 60
+  - desc: "Check: every site is self-signed again"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "ls ~/.local/share/smg/identity/ca.crt 2>&1; ~/sbom-meta-governance/.venv/bin/smg identity | head -8"
+    expect: "No such file[\\s\\S]*self-signed"
