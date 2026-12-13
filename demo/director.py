@@ -8,7 +8,9 @@
     demo/director run 01 --auto          run a stage without stopping, for recording
                                          (space bar pauses and continues, q stops)
     demo/director clear                  clear every pane's screen
-    demo/director reset                  remove the installation from every site, to start again
+    demo/director reset all              remove the installation from every site, to start again
+    demo/director reset 02               undo one stage (its `undo:` steps); it must be the latest
+                                         stage run, so 01 cannot be reset while 02 is in place
     demo/director run 01 --from 4        start at step 4
     demo/director vars                   values captured so far (tokens, fingerprints)
     demo/director close                  end the tmux session
@@ -530,10 +532,14 @@ def confirm_reset(ask) -> bool:
 
 
 def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto: bool = False,
-              ask_first: bool = True) -> None:
+              ask_first: bool = True, undo: bool = False) -> None:
+    """Run a stage's steps, or with undo=True its `undo:` steps, which take the sites back to
+    where they were before the stage."""
     stage = yaml.safe_load(path.read_text())
-    steps = stage.get("steps") or []
-    print(f"\n{stage.get('title', path.stem)}   ({len(steps)} steps, {'automatic' if auto else 'manual'})\n")
+    steps = stage.get("undo" if undo else "steps") or []
+    title = ("Undo of " if undo else "") + stage.get("title", path.stem)
+    stage = {**stage, "title": title}
+    print(f"\n{title}   ({len(steps)} steps, {'automatic' if auto else 'manual'})\n")
     if stage.get("confirm") and ask_first:
         print(stage["confirm"])
         if input("Type yes to continue: ").strip().lower() != "yes":
@@ -549,7 +555,7 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
             if "pause" in step:
                 keys.line("      press Enter when done ")
             if "pause" in step or "say" in step or "note" in step:
-                note_progress(path.stem, number, len(steps))
+                undo or note_progress(path.stem, number, len(steps))
                 continue
             while not auto:
                 answer = input("      Enter = run, s = skip, c = clear the panes, r = reset and start again, "
@@ -565,7 +571,7 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
             if not auto and answer == "q":
                 raise Stop(f"Stopped before step {number}. Continue with: --from {number}")
             if not auto and answer == "s":
-                note_progress(path.stem, number, len(steps))
+                undo or note_progress(path.stem, number, len(steps))
                 continue
             try:
                 run_step(step, found, values, args)
@@ -573,7 +579,7 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
                 raise Stop(f"Step {number} failed: {problem}\n"
                            f"Fix it, then continue with: demo/director run {path.stem} --from {number}")
             print("      ok", flush=True)
-            note_progress(path.stem, number, len(steps))
+            undo or note_progress(path.stem, number, len(steps))
             if auto:
                 keys.breathe(float(step.get("hold", args.hold)), number, found)
     print(f"\n{stage.get('title', path.stem)}: all steps passed.")
@@ -611,12 +617,43 @@ def cmd_run(args, hosts) -> None:
             print(f"\nEvery site is clean. Starting again from {path.stem}.")
 
 
+def forget_stage(stage: str) -> None:
+    now = progress()
+    PROGRESS.write_text(json.dumps({"done": [n for n in now.get("done", []) if n != stage]}, indent=2) + "\n")
+
+
 def cmd_reset(args, hosts) -> None:
+    """reset all: wipe every site. reset NN: undo one stage, which must be the last one run."""
     found = session_panes(hosts)
-    if not confirm_reset(input):
+    if args.what in ("all", None):
+        if not confirm_reset(input):
+            raise Stop("Not confirmed.")
+        path = reset_and_restart(found, {}, args)
+        print(f"\nEvery site is clean. Start again with: demo/director run {path.stem[:2]}")
+        return
+    path = stage_file(args.what)
+    if path.name.startswith("00"):
+        raise Stop("Stage 0 installs nothing, so there is nothing to undo. To wipe every site: demo/director reset all")
+    stage = yaml.safe_load(path.read_text())
+    now = progress()
+    touched = now.get("done", []) + ([now["stage"]] if now.get("stage") else [])
+    later = sorted(name for name in touched if name > path.stem)
+    if later:
+        raise Stop(f"{path.stem} cannot be reset while a later stage is in place: {', '.join(later)}.\n"
+                   f"Reset the latest stage first (demo/director reset {later[-1][:2]}), or everything "
+                   f"(demo/director reset all).")
+    if path.stem not in touched:
+        raise Stop(f"{path.stem} has not been run, so there is nothing to undo. See: demo/director status")
+    if not stage.get("undo"):
+        raise Stop(f"{path.stem} has no undo steps. To wipe every site: demo/director reset all")
+    print(f"\nThis undoes {stage.get('title', path.stem)}:")
+    for step in stage["undo"]:
+        print(f"  - {step.get('desc', '')}")
+    if input("Type yes to continue: ").strip().lower() != "yes":
         raise Stop("Not confirmed.")
-    path = reset_and_restart(found, {}, args)
-    print(f"\nEvery site is clean. Start again with: demo/director run {path.stem[:2]}")
+    run_stage(path, found, load_vars(hosts), args, auto=True, undo=True)
+    forget_stage(path.stem)
+    print(f"\n{path.stem} is undone. Run it again with: demo/director run {path.stem[:2]}")
 
 
 def cmd_clear(args, hosts) -> None:
@@ -674,6 +711,7 @@ def main() -> None:
     sub.add_parser("close").set_defaults(func=cmd_close)
     sub.add_parser("clear").set_defaults(func=cmd_clear)
     reset = sub.add_parser("reset")
+    reset.add_argument("what", nargs="?", help="'all', or a stage number to undo just that stage, e.g. 02")
     reset.set_defaults(func=cmd_reset, auto=True, hold=1.0, type_delay=0.0)
     run = sub.add_parser("run")
     run.add_argument("stage", help="a stage file's name or its leading number, e.g. 01")

@@ -58,3 +58,17 @@ steps:
       - {pane: Mac, run: "smg federate status", expect: "unknown_peer"}
       - {pane: Kali-Demo, run: "smg federate status", expect: "unknown_peer"}
     hold: 6
+
+# demo/director reset 02: back to "installed, not configured" (the end of stage 1).
+undo:
+  - desc: "Stop and remove the smg service on every site"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "~/sbom-meta-governance/.venv/bin/smg service uninstall; echo service removed"
+    expect: "service removed"
+  - desc: "Remove each site's configuration, identity and knowledge graph"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "rm -rf ~/.config/smg ~/.local/share/smg"
+  - desc: "Check: no configuration is left, and smg is still installed"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "ls -d ~/.config/smg ~/.local/share/smg 2>&1; ~/sbom-meta-governance/.venv/bin/smg --version"
+    expect: "No such file[\\s\\S]*smg \\d"

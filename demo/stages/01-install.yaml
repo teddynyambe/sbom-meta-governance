@@ -53,3 +53,17 @@ steps:
       - {pane: Mac, run: "make install && ~/.local/bin/ota-agent --version", expect: "ota-agent 1\\.0\\.0", timeout: 60}
       - {pane: Kali-Demo, run: "make install && ~/.local/bin/telematics-agent --version", expect: "telematics-agent 0\\.1\\.0", timeout: 300}
     hold: 4
+
+# demo/director reset 01: back to nothing installed. Refused while stage 2 is in place.
+undo:
+  - desc: "Remove the installed applications (the operating environment)"
+    together:
+      - {pane: Mac, run: "cd ~ && rm -rf ~/.local/bin/ota-agent ~/.local/share/ota-agent"}
+      - {pane: Kali-Demo, run: "cd ~ && rm -rf ~/.local/bin/telematics-agent ~/.local/lib/libj1939dec.so ~/.local/share/telematics-agent ~/.local/share/libj1939dec"}
+  - desc: "Remove the checkouts, and with them the smg command"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "cd ~ && rm -rf ~/sbom-meta-governance ~/sbom-governance-demo-build"
+  - desc: "Check: nothing is left"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "ls -d ~/sbom-meta-governance 2>&1; echo checked"
+    expect: "No such file"
