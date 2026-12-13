@@ -3,6 +3,7 @@
     demo/director layout                 create the tmux session with one named pane per site
     demo/director check                  can every pane be reached, and is it at a prompt?
     demo/director list                   the stage files
+    demo/director status                 which stages have passed, and the next command
     demo/director run 01                 run a stage step by step (Enter runs the next step)
     demo/director run 01 --auto          run a stage without stopping, for recording
                                          (space bar pauses and continues, q stops)
@@ -72,6 +73,7 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 STATE = HERE / ".state.json"
+PROGRESS = HERE / ".progress.json"
 PROMPT_END = "$"
 
 
@@ -168,6 +170,30 @@ def save_var(name: str, value: str) -> None:
     saved = json.loads(STATE.read_text()) if STATE.exists() else {}
     saved[name] = value
     STATE.write_text(json.dumps(saved, indent=2) + "\n")
+
+
+def progress() -> dict:
+    """{"done": [stage names that passed], "stage": the stage in hand, "step": its last step that passed}"""
+    return json.loads(PROGRESS.read_text()) if PROGRESS.exists() else {"done": []}
+
+
+def note_progress(stage: str, step: int, total: int) -> None:
+    """Remember how far the demonstration has got. The preflight changes nothing, so it is not
+    counted; a completed reset means nothing is installed any more."""
+    if stage.startswith("00a"):
+        return
+    if stage.startswith("00b"):
+        if step == total:
+            for path in (PROGRESS, STATE):
+                if path.exists():
+                    path.unlink()
+        return
+    now = progress()
+    done = [name for name in now.get("done", []) if name != stage]
+    if step == total:
+        PROGRESS.write_text(json.dumps({"done": done + [stage]}, indent=2) + "\n")
+    else:
+        PROGRESS.write_text(json.dumps({"done": done, "stage": stage, "step": step}, indent=2) + "\n")
 
 
 def fill(text: str, values: dict) -> str:
@@ -522,8 +548,8 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
             print(heading(number, len(steps), step), flush=True)
             if "pause" in step:
                 keys.line("      press Enter when done ")
-                continue
-            if "say" in step or "note" in step:
+            if "pause" in step or "say" in step or "note" in step:
+                note_progress(path.stem, number, len(steps))
                 continue
             while not auto:
                 answer = input("      Enter = run, s = skip, c = clear the panes, r = reset and start again, "
@@ -539,6 +565,7 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
             if not auto and answer == "q":
                 raise Stop(f"Stopped before step {number}. Continue with: --from {number}")
             if not auto and answer == "s":
+                note_progress(path.stem, number, len(steps))
                 continue
             try:
                 run_step(step, found, values, args)
@@ -546,6 +573,7 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
                 raise Stop(f"Step {number} failed: {problem}\n"
                            f"Fix it, then continue with: demo/director run {path.stem} --from {number}")
             print("      ok", flush=True)
+            note_progress(path.stem, number, len(steps))
             if auto:
                 keys.breathe(float(step.get("hold", args.hold)), number, found)
     print(f"\n{stage.get('title', path.stem)}: all steps passed.")
@@ -595,6 +623,36 @@ def cmd_clear(args, hosts) -> None:
     clear_panes(session_panes(hosts))
 
 
+def cmd_status(args, hosts) -> None:
+    """Which stages have passed, and the next command to run."""
+    now = progress()
+    done, in_hand, last = now.get("done", []), now.get("stage"), int(now.get("step", 0))
+    files = [p for p in sorted((HERE / "stages").glob("*.yaml")) if not p.name.startswith("00")]
+    following = None
+    for path in files:
+        stage = yaml.safe_load(path.read_text())
+        steps = stage.get("steps") or []
+        if path.stem in done:
+            state = "passed"
+        elif path.stem == in_hand:
+            state = f"at step {last} of {len(steps)}"
+            following = following or (path, steps, last + 1)
+        else:
+            state = "not run"
+            following = following or (path, steps, 1)
+        print(f"  {state:18} {path.stem:26} {stage.get('title', '')}")
+    if not done and not in_hand:
+        print("\nNothing is installed (or nothing has been run since the last reset).")
+    if following is None:
+        print("\nEvery stage written so far has passed. The next stage has not been built yet.")
+        return
+    path, steps, number = following
+    print(f"\nNext: step {number} of {len(steps)} in {path.stem}")
+    print(heading(number, len(steps), steps[number - 1]).lstrip("\n"))
+    resume = "" if number == 1 else f" --from {number}"
+    print(f"\nRun it with:  demo/director run {path.stem[:2]}{resume}        (add --auto to run without stopping)")
+
+
 def cmd_vars(args, hosts) -> None:
     for name, value in sorted(load_vars(hosts).items()):
         print(f"  {name:20} {value}")
@@ -611,6 +669,7 @@ def main() -> None:
     sub.add_parser("layout").set_defaults(func=cmd_layout)
     sub.add_parser("check").set_defaults(func=cmd_check)
     sub.add_parser("list").set_defaults(func=cmd_list)
+    sub.add_parser("status").set_defaults(func=cmd_status)
     sub.add_parser("vars").set_defaults(func=cmd_vars)
     sub.add_parser("close").set_defaults(func=cmd_close)
     sub.add_parser("clear").set_defaults(func=cmd_clear)
