@@ -1,14 +1,31 @@
 title: "Stage 0a: preflight - every site can be reached and has what the installation needs"
 steps:
-  - say: "Each command must succeed. Nothing is changed on any site."
-  - {panes: [Mac, Daily-Server, Kali-Demo], run: "hostname && git --version && python3 --version && make --version | head -1", expect: "git version", hold: 1}
-  - together:
+  - desc: "Every site has git, Python and make (nothing is changed on any site)"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "hostname && git --version && python3 --version && make --version | head -1"
+    expect: "git version"
+    hold: 1
+  - desc: "Mac: compiler, openssl, tmux. Daily-Server: Docker. Kali: compiler, Python venv"
+    together:
       - {pane: Mac, run: "cc --version | head -1 && openssl version && tmux -V", expect: "tmux"}
       - {pane: Daily-Server, run: "docker --version && docker compose version", expect: "Docker Compose"}
       - {pane: Kali-Demo, run: "cc --version | head -1 && python3 -m venv --help | head -1", expect: "usage"}
     hold: 1
-  - {pane: Daily-Server, run: "ls ~/uthp-dev/Yocto/build/conf/local.conf && grep -c cve-check ~/uthp-dev/Yocto/build/conf/local.conf", expect: "local.conf", hold: 1}
-  - {pane: CA-Log, run: "hostname", hold: 1}
-  - say: "Network: the ports the sites use to reach each other."
-  - {pane: Mac, run: "nc -z -w 3 localhost 8453 && nc -z -w 3 localhost 8455 && echo tunnels to Daily-Server are open", fail_ok: maybe, hold: 1}
-  - {pane: Mac, run: "nc -z -w 3 kali-demo.colostate.edu 8453; echo Kali federation port: exit $?", hold: 1}
+  - desc: "Daily-Server: the Yocto build exists and has cve-check enabled"
+    pane: Daily-Server
+    run: "ls ~/uthp-dev/Yocto/build/conf/local.conf && grep -c cve-check ~/uthp-dev/Yocto/build/conf/local.conf"
+    expect: "local.conf"
+    hold: 1
+  - desc: "The pane for the authority's log is logged in to Daily-Server"
+    pane: CA-Log
+    run: "hostname"
+    hold: 1
+  - desc: "Mac: the two SSH tunnels to Daily-Server are open (federation 8453, authority 8455)"
+    pane: Mac
+    run: "nc -z -w 3 localhost 8453 && nc -z -w 3 localhost 8455 && echo tunnels to Daily-Server are open"
+    fail_ok: maybe
+    hold: 1
+  - desc: "Mac: Kali's federation port can be reached"
+    pane: Mac
+    run: "nc -z -w 3 kali-demo.colostate.edu 8453; echo Kali federation port: exit $?"
+    hold: 1

@@ -25,14 +25,14 @@ Keys while a stage runs (in the director's window):
     --auto     space bar = pause and continue, c = clear the panes, r = reset and start again,
                q = stop; a key takes effect when the current step ends
 
-A stage is a YAML file in demo/stages/:
+A stage is a YAML file in demo/stages/. Nothing but commands is typed into the panes; what a
+step is for is its `desc`, shown in green in the director's window as "#### 3/16 ...".
 
     title: "Stage 1: installation"
     confirm: "text"                # optional: ask before running (for destructive stages)
     steps:
-      - note: "Clone the repository"        # typed into the pane as a comment
+      - desc: "Clone the repository"        # shown in the director's window
         pane: Mac
-      - pane: Mac
         run: git clone {{repo}}/sbom-meta-governance.git
         expect: "Cloning into"              # regular expression the output must contain
         timeout: 120                        # seconds to wait for the prompt (default 60)
@@ -41,15 +41,18 @@ A stage is a YAML file in demo/stages/:
         fail_ok: true                       # the command is expected to exit non-zero (maybe: either)
         background: true                    # do not wait for a prompt (a log that keeps running)
         retry: {every: 10, times: 12}       # run again until `expect` matches
-      - panes: [Mac, Daily-Server, Kali-Demo]   # the same command typed in several panes at the same time
+      - desc: "The same command typed in several panes at the same time"
+        panes: [Mac, Daily-Server, Kali-Demo]
         run: git --version
-      - together:                           # a different command in each pane, typed at the same time
+      - desc: "A different command in each pane, typed at the same time"
+        together:
           - {pane: Mac, run: "make install", expect: "Installed"}
           - {pane: Kali-Demo, run: "make install", expect: "Installed"}
-      - pane: CA-Log
-        keys: C-c                           # press keys instead of typing a command
+      - desc: "Press keys instead of typing a command"
+        pane: CA-Log
+        keys: C-c
       - pause: "Click Adopt in the browser" # wait for Enter, also with --auto
-      - say: "shown only in the director's own window"
+      - say: "A line shown only in the director's window"
 """
 from __future__ import annotations
 
@@ -77,7 +80,10 @@ class Stop(Exception):
 
 
 def tmux(*args: str, check: bool = True) -> str:
-    done = subprocess.run(["tmux", *args], capture_output=True, text=True)
+    try:
+        done = subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        raise Stop(f"tmux did not answer ({' '.join(args[:3])}...). Is a pane scrolled back or showing a tmux menu?")
     if check and done.returncode != 0:
         raise Stop(f"tmux {' '.join(args[:3])}...: {done.stderr.strip()}")
     return done.stdout
@@ -216,6 +222,8 @@ def send_char(pane: str, char: str) -> None:
 def type_together(jobs: list[tuple[str, str]], delay: float) -> None:
     """Type each (pane, text) one character at a time, all panes advancing together, then
     press Enter in all of them."""
+    for pane, _ in jobs:
+        leave_scrollback(pane)
     for index in range(max(len(text) for _, text in jobs)):
         for pane, text in jobs:
             if index < len(text):
@@ -230,9 +238,18 @@ def type_into(pane: str, text: str, delay: float) -> None:
     type_together([(pane, text)], delay)
 
 
+def leave_scrollback(pane: str) -> None:
+    """A pane someone scrolled back in (tmux copy mode) does not take typed text, and
+    send-keys to it can hang. Return it to the live screen first."""
+    if tmux("display-message", "-p", "-t", pane, "#{pane_in_mode}", check=False).strip() == "1":
+        tmux("send-keys", "-t", pane, "-X", "cancel", check=False)
+        time.sleep(0.2)
+
+
 def ready(name: str, pane: str) -> bool:
     """Is the pane at an empty prompt? Text left on the prompt line (a stray key press in the
     recorded window) is erased and the pane looked at again."""
+    leave_scrollback(pane)
     if prompt_state(name, screen(pane)) is not None:
         return True
     tmux("send-keys", "-t", pane, "C-u")
@@ -367,22 +384,32 @@ def members(step: dict) -> list[dict]:
 
 
 def describe(step: dict) -> str:
+    """The command lines of a step, as shown in the director's window."""
     if "together" in step:
-        return "at the same time:\n" + "\n".join(f"        [{m['pane']}] $ {m['run']}" for m in step["together"])
+        return "\n".join(f"      [{m['pane']}] $ {m['run']}" for m in step["together"])
     where = ", ".join(step["panes"]) if "panes" in step else step.get("pane", "")
     if "run" in step:
-        return f"[{where}] $ {step['run']}"
-    if "note" in step:
-        return f"[{where}] # {step['note']}"
+        return f"      [{where}] $ {step['run']}"
     if "keys" in step:
-        return f"[{where}] keys {step['keys']}"
+        return f"      [{where}] keys {step['keys']}"
     if "pause" in step:
-        return f"PAUSE: {step['pause']}"
-    return f"-- {step.get('say', '')}"
+        return f"      PAUSE: {step['pause']}"
+    return ""
+
+
+GREEN, PLAIN = "\033[1;32m", "\033[0m"
+
+
+def heading(number: int, total: int, step: dict) -> str:
+    """A blank line, then '#### 3/16 what the step does' in green, then the command."""
+    text = step.get("desc") or step.get("say") or step.get("note") or step.get("pause") or ""
+    lines = f"\n{GREEN}#### {number}/{total} {text}{PLAIN}"
+    command = describe(step)
+    return lines + ("\n" + command if command else "")
 
 
 def run_step(step: dict, found: dict, values: dict, args) -> None:
-    if "say" in step or "pause" in step:
+    if "say" in step or "pause" in step or "note" in step:
         return
     group = members(step)
     for member in group:
@@ -396,12 +423,6 @@ def run_step(step: dict, found: dict, values: dict, args) -> None:
     for member in group:
         if not ready(member["pane"], found[member["pane"]]):
             raise Stop(f"Pane '{member['pane']}' is not at a prompt. A command is still running there.")
-    if "note" in step:
-        type_together([(found[m["pane"]], "# " + fill(step["note"], values)) for m in group], args.type_delay)
-        for member in group:
-            wait_prompt(member["pane"], found[member["pane"]], 10)
-        return
-
     retry = step.get("retry") or {}
     attempts = int(retry.get("times", 1))
     for attempt in range(1, attempts + 1):
@@ -498,11 +519,11 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
         for number, step in enumerate(steps, 1):
             if number < start:
                 continue
-            print(f"{number:3}/{len(steps)}  {describe(step)}", flush=True)
+            print(heading(number, len(steps), step), flush=True)
             if "pause" in step:
                 keys.line("      press Enter when done ")
                 continue
-            if "say" in step:
+            if "say" in step or "note" in step:
                 continue
             while not auto:
                 answer = input("      Enter = run, s = skip, c = clear the panes, r = reset and start again, "
