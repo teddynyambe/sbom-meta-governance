@@ -33,20 +33,10 @@ steps:
     expect: "Cloning into"
     timeout: 180
     hold: 2
-  - desc: "Daily-Server builds the platform image with Yocto; the demo layer adds bash 5.2.37 and 5.1 beside the image's 5.2.21"
-    pane: Daily-Server
-    run: "grep meta-sbom-demo ~/uthp-dev/Yocto/build/conf/bblayers.conf && ls ~/sbom-meta-governance/examples/yocto/meta-sbom-demo/recipes-extended/bash/"
-    expect: "bash_5\\.1\\.bb"
-    hold: 4
-  - desc: "Build the applications. Mac: ota-agent (C). Kali: libj1939dec (C) and telematics-agent (Python)"
+  - desc: "Build and run the applications. Mac: the OTA update agent (C) applies a signed update to a mock vehicle. Kali: the telematics agent (C library + Python) decodes EEC1 from a recorded CAN bus log"
     together:
-      - {pane: Mac, run: "cd ~/sbom-governance-demo-build/ota-agent && make", expect: "manifest\\.sig", timeout: 120}
-      - {pane: Kali-Demo, run: "cd ~/sbom-governance-demo-build/telematics && make", expect: "touch build/venv", timeout: 300}
-    hold: 3
-  - desc: "Run them. Mac: apply a signed update to a mock vehicle. Kali: decode EEC1 from a recorded CAN bus log"
-    together:
-      - {pane: Mac, run: "clear && make run", expect: "ACTIVE +slot a", timeout: 60}
-      - {pane: Kali-Demo, run: "clear && make run", expect: "EEC1 messages +601", timeout: 60}
+      - {pane: Mac, run: "cd ~/sbom-governance-demo-build/ota-agent && make >/dev/null && clear && make run", expect: "ACTIVE +slot a", timeout: 180}
+      - {pane: Kali-Demo, run: "cd ~/sbom-governance-demo-build/telematics && make >/dev/null 2>&1 && clear && make run", expect: "EEC1 messages +601", timeout: 360}
     hold: 6
   - desc: "Install the applications: this is each site's operating environment"
     together:

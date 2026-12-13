@@ -10,52 +10,17 @@ steps:
       - {pane: Kali-Demo, run: "smg federate status", expect: "python3-can +fresh"}
     retry: {every: 10, times: 9}
     hold: 10
-  - desc: "Each site's knowledge graph, one named graph per source: its own build and operating environments, and on the Mac and Kali the evidence received from peers"
-    panes: [Mac, Daily-Server, Kali-Demo]
-    run: "clear && smg status"
-    expect: "running since"
-    hold: 10
-
   - desc: "What travels between sites: the Mac asks Kali for the telematics agent's SBOM. The answer is CycloneDX, signed by Kali, and the signature is checked against the key in the authority's directory"
     pane: Mac
     run: "clear && smg federate sbom kali-demo telematics-agent | head -24"
     expect: "ACCEPTED"
     timeout: 40
     hold: 10
-  - desc: "The producer's side of the same exchange: Daily-Server's log names each caller, the component asked for and the answer"
-    pane: Daily-Server
-    run: "clear && journalctl --user -u smg -n 8 --no-pager | cut -c40-170"
-    expect: "HTTP 200"
-    hold: 8
-
   - desc: "The Mac's graph now answers with versions that were filled in from two other sites: bash and openssl from the platform supplier, telematics-agent from the telematics supplier"
     pane: Mac
     run: "clear && smg query 'SELECT ?name ?version WHERE { ?c dcterms:title \"ota-agent\" ; ssc:dependsOn ?d . ?d dcterms:title ?name ; ssc:hasVersion ?version } ORDER BY ?name'"
     expect: "telematics-agent +0\\.1\\.0"
     hold: 10
-  - desc: "One level further, still on the Mac: what the telematics agent is made of, known only because Kali's SBOM says so"
-    pane: Mac
-    run: "smg query 'SELECT ?name ?version WHERE { ?c dcterms:title \"telematics-agent\" ; ssc:dependsOn ?d . ?d dcterms:title ?name ; ssc:hasVersion ?version } ORDER BY ?name'"
-    expect: "libj1939dec +1\\.0\\.0"
-    hold: 10
-  - desc: "Kali's own view of the same component: two more dependencies, bash and python3-can, which it received from Daily-Server. A site does not pass on evidence it received; the Mac asks Daily-Server for bash itself"
-    pane: Kali-Demo
-    run: "clear && smg query 'SELECT ?name ?version WHERE { ?c dcterms:title \"telematics-agent\" ; ssc:dependsOn ?d . ?d dcterms:title ?name ; ssc:hasVersion ?version } ORDER BY ?name'"
-    expect: "python3-can +4\\.2\\.2"
-    hold: 10
-
-  - desc: "Vulnerability reports travel with the SBOMs. These are what Daily-Server's cve-check reported for the packages underneath bash and python3-can in today's image"
-    together:
-      - {pane: Mac, run: "clear && smg vulns", expect: "from peer, in use"}
-      - {pane: Kali-Demo, run: "clear && smg vulns", expect: "from peer, in use"}
-    hold: 10
-  - desc: "Access control: a site may ask only for what its scope allows. The Mac holds the scope 'sbom', so a request for build details is refused, and Daily-Server logs the refusal"
-    pane: Mac
-    run: "clear && smg federate get daily-server /federation/v1/build-details"
-    expect: "denied"
-    fail_ok: true
-    timeout: 40
-    hold: 8
   - desc: "The baseline for the next stages: every site uses exactly the version its supplier builds, so nothing is waiting for a decision"
     together:
       - {pane: Mac, run: "clear && smg offers", expect: "No offers"}

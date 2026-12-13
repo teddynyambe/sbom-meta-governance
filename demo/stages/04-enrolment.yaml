@@ -5,24 +5,16 @@ steps:
     run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"
     hold: 1
 
-  - desc: "The operator allows the site 'daily-server' to enrol: a token bound to that name, good for one use within 24 hours. The log shows TOKEN"
+  - desc: "The operator allows each site to enrol: one token per site name, good for one use within 24 hours. The operator passes each token and the root fingerprint to that site's owner. The log shows TOKEN"
     pane: Daily-Server
-    run: "docker compose -f ca/docker-compose.yml exec ca smg ca token daily-server"
-    expect: "Enrolment token for site 'daily-server'"
-    capture: {token_daily: "for 24 hours\\):\\s+(\\S+)"}
-    hold: 6
-  - desc: "A token for the site 'kali-demo'"
-    pane: Daily-Server
-    run: "clear && docker compose -f ca/docker-compose.yml exec ca smg ca token kali-demo"
-    expect: "Enrolment token for site 'kali-demo'"
-    capture: {token_kali: "for 24 hours\\):\\s+(\\S+)"}
-    hold: 5
-  - desc: "A token for the site 'mac'. The operator passes each token and the root fingerprint to that site's owner"
-    pane: Daily-Server
-    run: "clear && docker compose -f ca/docker-compose.yml exec ca smg ca token mac"
+    run: "for site in daily-server kali-demo mac; do docker compose -f ca/docker-compose.yml exec ca smg ca token $site | head -2; done"
     expect: "Enrolment token for site 'mac'"
-    capture: {token_mac: "for 24 hours\\):\\s+(\\S+)"}
-    hold: 5
+    capture:
+      token_daily: "site 'daily-server'[^\\n]*\\n\\s+(\\S+)"
+      token_kali: "site 'kali-demo'[^\\n]*\\n\\s+(\\S+)"
+      token_mac: "site 'mac'[^\\n]*\\n\\s+(\\S+)"
+    timeout: 60
+    hold: 8
 
   - desc: "First a refusal: Kali tries to join with a token it made up. The fingerprint matches, so the request is sent, and the authority refuses it. The log shows CSR then REFUSED"
     pane: Kali-Demo
@@ -48,19 +40,6 @@ steps:
         timeout: 60
     hold: 10
 
-  - desc: "The authority's directory now lists three sites, each with its address, subject and certificate"
-    pane: Daily-Server
-    run: "clear && docker compose -f ca/docker-compose.yml exec ca smg ca sites"
-    expect: "kali-demo[\\s\\S]*mac"
-    hold: 8
-  - desc: "A token works once: the one Kali just used is refused the second time"
-    pane: Kali-Demo
-    run: "clear && smg ca join {{ca_url}} --token {{token_kali}} --fingerprint {{ca_fingerprint}}"
-    expect: "refused"
-    fail_ok: true
-    timeout: 40
-    hold: 6
-
   - desc: "Every site has taken its peers from the directory: no peer file was copied by hand. Each lists the other two as trusted through the authority, and its own standing as valid"
     together:
       - {pane: Mac, run: "clear && smg ca status", expect: "daily-server[\\s\\S]*kali-demo"}
@@ -68,12 +47,6 @@ steps:
       - {pane: Kali-Demo, run: "clear && smg ca status", expect: "daily-server[\\s\\S]*\\nmac"}
     retry: {every: 10, times: 9}
     hold: 10
-  - desc: "The certificate each site now presents is issued by the authority, with the subject the site asked for"
-    panes: [Mac, Daily-Server, Kali-Demo]
-    run: "clear && smg identity | head -12"
-    expect: "issued by +CN=SBOM Governance CA"
-    hold: 8
-
   - desc: "A fact of this network: the campus Wi-Fi drops TLS from the Mac to Daily-Server, so the Mac reaches it through an SSH tunnel. The Mac keeps the peer from the directory and overrides only its address"
     pane: Mac
     run: "clear && smg peer set daily-server --url {{mac_server_url}}"

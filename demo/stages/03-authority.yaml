@@ -7,22 +7,12 @@ steps:
     panes: [Daily-Server, CA-Log]
     run: "cd ~/sbom-meta-governance && clear"
     hold: 1
-  - desc: "The authority is one container: an API port (8455) for sites, and a volume that holds the root key"
-    pane: Daily-Server
-    run: "sed -n '/^services/,$p' ca/docker-compose.yml"
-    expect: "smg-ca-data"
-    hold: 8
   - desc: "Build and start it. SMG_CA_SANS lists every name and address sites will use to reach it. The root key and certificate are created on this first start"
     pane: Daily-Server
     run: "SMG_CA_SANS=\"{{ca_sans}}\" docker compose -f ca/docker-compose.yml up -d --build"
     expect: "Started|Running"
     timeout: 900
     hold: 3
-  - desc: "The container is up and port 8455 is published"
-    pane: Daily-Server
-    run: "clear && docker compose -f ca/docker-compose.yml ps"
-    expect: "8455"
-    hold: 5
   - desc: "CA-Log: follow the authority's log for the rest of the demonstration. Its first line names the root"
     pane: CA-Log
     run: "docker compose -f ca/docker-compose.yml logs -f --tail 20 ca"
@@ -36,10 +26,6 @@ steps:
     expect: "sha256 fingerprint"
     capture: {ca_fingerprint: "sha256 fingerprint ([0-9a-f]{64})"}
     hold: 8
-  - desc: "The directory of enrolled sites is empty: nobody has joined"
-    pane: Daily-Server
-    run: "docker compose -f ca/docker-compose.yml exec ca smg ca sites"
-    hold: 5
   - desc: "Both other sites can reach the authority and are shown the same root fingerprint (the Mac through its SSH tunnel). The log records each connection"
     together:
       - {pane: Mac, run: "clear && curl -sk {{ca_url_local}}/ca/v1/root | grep -oE '[0-9a-f]{64}'", expect: "{{ca_fingerprint}}", timeout: 30}

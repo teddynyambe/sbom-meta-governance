@@ -4,12 +4,6 @@ steps:
     panes: [Mac, Daily-Server, Kali-Demo]
     run: "cd ~/sbom-meta-governance && export PATH=$PWD/.venv/bin:$PATH && clear"
     hold: 1
-  - desc: "The adapters a site can watch a build with: two built in, the rest are YAML definitions"
-    pane: Mac
-    run: "smg adapter list"
-    expect: "python-requirements"
-    hold: 5
-
   - desc: "Tell each site what it builds, all three at the same time. Daily-Server (platform supplier): one Yocto build. Kali-Demo (telematics supplier): two build systems watched by a chain of three adapters. Mac (fleet integrator): the OTA agent's manifest. --san is the name other sites reach a site by; the Mac has none, so it only asks and does not listen"
     together:
       - pane: Daily-Server
@@ -18,17 +12,6 @@ steps:
         run: "P=~/sbom-governance-demo-build/telematics; smg init --site kali-demo --san kali-demo.colostate.edu --name telematics --adapter manifest --manifest $P/libj1939dec/sbom-manifest.yaml --adapter manifest --manifest $P/telematics-agent/sbom-manifest.yaml --adapter python-requirements --param dir=$P/telematics-agent"
       - pane: Mac
         run: "smg init --site mac --name ota-agent --adapter manifest --manifest ~/sbom-governance-demo-build/ota-agent/sbom-manifest.yaml"
-    hold: 8
-
-  - desc: "What init wrote: the site's configuration file"
-    panes: [Mac, Daily-Server, Kali-Demo]
-    run: "clear && cat ~/.config/smg/config.yaml"
-    expect: "collectors:"
-    hold: 8
-  - desc: "Each site made its own keys. At this point every certificate is self-signed: no site trusts another yet"
-    panes: [Mac, Daily-Server, Kali-Demo]
-    run: "clear && smg identity | head -12"
-    expect: "sha256 fingerprint"
     hold: 8
 
   - desc: "Start the daemon as a service on every site (launchd on the Mac, systemd on the others)"
@@ -50,11 +33,6 @@ steps:
       - {pane: Daily-Server, run: "clear && smg show bash", expect: "5\\.2\\.21"}
       - {pane: Kali-Demo, run: "clear && smg show telematics-agent", expect: "libj1939dec"}
     hold: 8
-  - desc: "The other sites are named in the manifests, but none is a peer yet"
-    together:
-      - {pane: Mac, run: "smg federate status", expect: "unknown_peer"}
-      - {pane: Kali-Demo, run: "smg federate status", expect: "unknown_peer"}
-    hold: 6
 
 # demo/director reset 02: back to "installed, not configured" (the end of stage 1).
 undo:
