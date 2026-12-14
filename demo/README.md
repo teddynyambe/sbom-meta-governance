@@ -82,8 +82,8 @@ on the Mac and Kali, the tunnels open, and the CA-Log pane waiting for the autho
 short phases have no undo: run `prepare` to start again. `run short` continues from the first
 phase that has not passed, so a run that stopped can be picked up.
 
-The commands take about 3 min 50 s at the default pace. `--hold 1` and `--type-delay 0.01`
-shorten that.
+The commands take about 3 min 50 s at the default pace. `--type-delay 0 --hold-scale 0.5`
+shortens that the most.
 
 `demo/director layout` runs the preflight check (`00a-check`) itself.
 
@@ -102,9 +102,15 @@ demo/director vars              # captured values (tokens, the root fingerprint)
 demo/director close             # end the tmux session
 ```
 
-Pacing, for `run` and `reset`: `--type-delay 0.005` (seconds between typed characters) and
-`--hold 4` (seconds a result stays on screen in an automatic run). Both can be set once in
-`hosts.yaml`.
+Pacing, for `run` and `reset`:
+
+- `--type-delay 0.005`: seconds between typed characters. `--type-delay 0` puts each command
+  in its pane in one piece, with no typing effect.
+- `--hold 4`: seconds a result stays on screen in an automatic run, for steps that do not set
+  their own time. Most steps of the short demonstration set their own.
+- `--hold-scale 0.5`: multiplies every such pause, including the ones steps set.
+
+`type_delay` and `hold` can be set once in `hosts.yaml`.
 
 Keys in the director's window while a stage runs:
 

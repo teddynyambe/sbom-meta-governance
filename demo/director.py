@@ -269,6 +269,14 @@ def type_together(jobs: list[tuple[str, str]], delay: float) -> None:
     press Enter in all of them."""
     for pane, _ in jobs:
         leave_scrollback(pane)
+    if delay <= 0:                         # no typing effect: each command arrives in one piece
+        for pane, text in jobs:
+            body, last = (text[:-1], text[-1:]) if text.endswith(";") else (text, "")
+            if body:
+                tmux("send-keys", "-t", pane, "-l", "--", body)
+            if last:
+                send_char(pane, last)
+        jobs = [(pane, "") for pane, _ in jobs]
     for index in range(max(len(text) for _, text in jobs)):
         for pane, text in jobs:
             if index < len(text):
@@ -702,7 +710,7 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
             print("      ok", flush=True)
             undo or note_progress(path.stem, number, len(steps))
             if auto:
-                keys.breathe(float(step.get("hold", args.hold)), number, found)
+                keys.breathe(float(step.get("hold", args.hold)) * getattr(args, "hold_scale", 1.0), number, found)
     print(f"\n{stage.get('title', path.stem)}: all steps passed.")
 
 
@@ -930,7 +938,11 @@ def main() -> None:
                              help="pause between typed characters (default 0.02, or type_delay in "
                                   "hosts.yaml; 0 types at once)")
         command.add_argument("--hold", type=float, default=None, metavar="SECONDS",
-                             help="pause between steps of an automatic run (default 2, or hold in hosts.yaml)")
+                             help="pause between steps of an automatic run, for steps that do not set "
+                                  "their own (default 2, or hold in hosts.yaml)")
+        command.add_argument("--hold-scale", type=float, default=1.0, metavar="FACTOR",
+                             help="multiply every pause between steps, including those a step sets "
+                                  "itself: 0.5 halves them, 0 removes them")
     args = parser.parse_args()
     try:
         hosts = load_hosts()
