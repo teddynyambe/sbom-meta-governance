@@ -268,12 +268,12 @@ smg ca join https://ca.example.org:8455 --token <token> --fingerprint <root sha2
 The authority's log tells the story as it happens:
 
 ```
-# 14:06 CSR kali asks for: localhost, 127.0.0.1
+# 14:06 CSR kali: local names only
 # 14:06 REFUSED kali: no valid enrolment token
-# 14:06 CSR kali asks for: localhost, 127.0.0.1, kali.demo
-# 14:06 ISSUED kali cert 5f0c2a91 to 2027-12-14
+# 14:06 CSR kali: kali.demo
+# 14:06 ISSUED kali cert 5f0c2a to 2027-12-14
 # 14:06 JOINED kali now sees: build-server, mac
-# 14:07 DIRECTORY sent to mac: build-server, kali, mac
+# 14:07 DIRECTORY for mac: build-server, kali
 ```
 
 **On Site B**, within a minute and with no file copied:

@@ -190,10 +190,10 @@ On the authority's host:
 docker compose -f ca/docker-compose.yml logs -f --no-log-prefix --tail 20 ca
 # 14:05 TOKEN created for kali (one use, 24 h)
 # 14:06 CONNECTED 192.0.2.7 TLSv1.3, wants root cert
-# 14:06 CSR kali asks for: localhost, 127.0.0.1, kali.demo
-# 14:06 ISSUED kali cert 5f0c2a91 to 2027-12-14
+# 14:06 CSR kali: kali.demo
+# 14:06 ISSUED kali cert 5f0c2a to 2027-12-14
 # 14:06 JOINED kali now sees: build-server, mac
-# 14:07 DIRECTORY sent to mac: build-server, kali, mac
+# 14:07 DIRECTORY for mac: build-server, kali
 
 docker compose -f ca/docker-compose.yml exec ca smg ca revoke kali      # un-enrol
 # REVOKED   the operator revoked site 'kali'; other sites drop it at their next directory check

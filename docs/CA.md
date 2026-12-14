@@ -52,8 +52,8 @@ Every line is `# HH:MM KEYWORD what happened`, short enough for a narrow termina
 ```
 # 14:05 TOKEN created for kali (one use, 24 h)
 # 14:06 CONNECTED 192.0.2.7 TLSv1.3, wants root cert
-# 14:06 CSR kali asks for: localhost, 127.0.0.1, kali.demo
-# 14:06 ISSUED kali cert 5f0c2a91 to 2027-12-14
+# 14:06 CSR kali: kali.demo
+# 14:06 ISSUED kali cert 5f0c2a to 2027-12-14
 # 14:06 JOINED kali now sees: build-server, mac
 ```
 
@@ -67,7 +67,7 @@ UTC unless `SMG_CA_TZ` names a time zone when the service is created, for exampl
 | `CREATED`, `STARTED`, `ROOT` | the service created its root (first start only) and started; the root fingerprint sites check when they join |
 | `TOKEN` | the operator created an enrolment token for a site |
 | `CONNECTED` | a client asked for the root certificate, the first step of joining |
-| `CSR` | a signing request arrived: the site name and the names it asks for |
+| `CSR` | a signing request arrived: the site name and the host names it asks for (besides localhost) |
 | `ISSUED` | the request was accepted and a certificate signed: the start of its serial number and its last day |
 | `REFUSED` | the request was turned down, with the reason (wrong or used token, wrong name, ...) |
 | `JOINED` | an enrolled site read the directory for the first time, and which sites it now knows |

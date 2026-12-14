@@ -475,11 +475,11 @@ def test_sites_enrol_with_an_authority_and_find_each_other(build, tmp_path):
 
     # The log: a keyword first, and every line short enough for a narrow terminal.
     assert "REFUSED producer: no valid enrolment token" in logged
-    assert any(line.startswith("CSR producer asks for: ") and "build.example.org" in line for line in logged)
+    assert "CSR producer: build.example.org" in logged and "CSR consumer: local names only" in logged
     assert any(line.startswith("ISSUED producer cert ") for line in logged)
     assert all(line.split(" ")[0] in ca.LOG_COLORS for line in logged)
     stamp = time.struct_time((2026, 12, 14, 9, 5, 0, 0, 348, 0))
-    assert ca.format_log("ISSUED mac cert 5f0c2a91 to 2027-12-14", now=stamp) == "# 09:05 ISSUED mac cert 5f0c2a91 to 2027-12-14"
+    assert ca.format_log("ISSUED mac cert 5f0c2a to 2027-12-14", now=stamp) == "# 09:05 ISSUED mac cert 5f0c2a to 2027-12-14"
     assert "\033[1;32mISSUED\033[0m mac" in ca.format_log("ISSUED mac cert 5f0c2a91", color=True, now=stamp)
 
     # The authority never signs a request whose name differs from the token's site.

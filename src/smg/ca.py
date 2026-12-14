@@ -269,7 +269,7 @@ def revoke(directory: Path, site: str) -> dict:
 
 # -- the HTTPS service -----------------------------------------------------------------------
 # The first word of every log line is a keyword; these are the colours a terminal shows it in.
-LOG_COLORS = {"ISSUED": 32, "JOINED": 32, "STARTED": 32, "CREATED": 32,                     # green
+LOG_COLORS = {"ISSUED": 32, "JOINED": 32, "STARTED": 32, "CREATED": 32,     # green
               "REFUSED": 31, "REJECTED": 31, "REVOKED": 31, "ERROR": 31,      # red
               "TOKEN": 33, "CSR": 33, "CANCELLED": 33, "STOPPED": 33,         # yellow
               "CONNECTED": 36, "DIRECTORY": 36, "ROOT": 36}                   # cyan
@@ -325,7 +325,8 @@ class _Handler(BaseHTTPRequestHandler):
                     log(f"JOINED {self.site} now sees: "
                         f"{', '.join(n for n in active if n != self.site) or 'no other site yet'}")
                 elif seen != version:
-                    log(f"DIRECTORY sent to {self.label}: {', '.join(active) or 'empty'}")
+                    log(f"DIRECTORY for {self.label}: "
+                        f"{', '.join(n for n in active if n != self.site) or 'no other site'}")
                 self.server.seen[key] = version
                 return self.reply(200, doc)
             log(f"CONNECTED {self.label}: GET {self.path}, no such endpoint")
@@ -350,10 +351,11 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             csr = x509.load_pem_x509_csr(str(body.get("csr", "")).encode())
             names = [str(n.value) for n in csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value]
-            asked = f"asks for: {', '.join(names)}"
+            public = [n for n in names if n not in ("localhost", "127.0.0.1", "::1")]
+            asked = ", ".join(public) or "local names only"     # every site also asks for localhost
         except Exception:
             asked = "request not readable"
-        log(f"CSR {site} {asked}")
+        log(f"CSR {site}: {asked}")
         try:
             issued = enroll(self.server.directory, site, body.get("token", ""), body.get("csr", ""),
                             body.get("signing_key", ""), body.get("url", ""))
@@ -361,7 +363,7 @@ class _Handler(BaseHTTPRequestHandler):
             log(f"REFUSED {site}: " + str(err).replace(f" for site '{site}'", ""))
             return self.reply(err.status, {"error": str(err)})
         entry = _read_json(self.server.directory / "sites.json")[issued["site"]]
-        log(f"ISSUED {issued['site']} cert {entry['serial'][:8]} to {issued['not_after'][:10]}")
+        log(f"ISSUED {issued['site']} cert {entry['serial'][:6]} to {issued['not_after'][:10]}")
         self.reply(200, issued)
 
 
