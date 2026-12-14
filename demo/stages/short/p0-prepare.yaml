@@ -6,9 +6,9 @@ confirm: |
   what is not shown on camera: the Yocto build at bash 5.2.21, the demo applications built
   and installed on the Mac and Kali, the Mac's SSH tunnels, and the authority's log pane.
 steps:
-  - desc: "Stop anything still running in the CA-Log pane"
+  - desc: "Stop anything still running in the CA-Log pane (twice: the first ends the log being followed, the second the loop that waits for it)"
     pane: CA-Log
-    keys: C-c Enter
+    keys: C-c C-c Enter
   - desc: "Stop and remove the smg service on every site"
     together:
       - {pane: Mac, run: "launchctl bootout gui/$(id -u)/edu.colostate.systemscyber.smg 2>/dev/null; rm -f ~/Library/LaunchAgents/edu.colostate.systemscyber.smg.plist; echo service removed", expect: "service removed"}

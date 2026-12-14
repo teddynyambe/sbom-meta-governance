@@ -542,8 +542,12 @@ def run_step(step: dict, found: dict, values: dict, args) -> None:
         if member["pane"] not in found:
             raise Stop(f"There is no pane named '{member['pane']}'.")
     if "keys" in step:
-        for member in group:
-            tmux("send-keys", "-t", found[member["pane"]], *str(step["keys"]).split())
+        # One key at a time. A pause after each lets a loop that restarts its command reach
+        # its sleep, where a second C-c ends it.
+        for key in str(step["keys"]).split():
+            for member in group:
+                tmux("send-keys", "-t", found[member["pane"]], key)
+            time.sleep(0.5)
         time.sleep(float(step.get("hold", 1)))
         return
     for member in group:
