@@ -110,8 +110,8 @@ Keys in the director's window while a stage runs:
 
 | Mode | Keys |
 |---|---|
-| step by step | Enter = run the step, `s` = skip it, `c` = clear the panes, `k` = check connections, `r` = reset every site and start again, `q` = quit |
-| `--auto` | space bar = pause and continue, `c`, `k`, `r` as above, `q` = stop |
+| step by step | Enter = run the step, `s` = skip it, `c` = clear the panes, `h` = type `hostname` in every pane, `k` = check connections, `r` = reset every site and start again, `q` = quit |
+| `--auto` | space bar = pause and continue, `c`, `h`, `k`, `r` as above, `q` = stop |
 
 What each step is for is printed in the director's window in green, as `#### 3/8 ...`.
 Nothing but commands is typed into the panes.

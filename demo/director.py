@@ -35,9 +35,10 @@ The director types a command, waits for the shell's prompt to come back, and che
 output against the text the step expects. A step that fails stops the run.
 
 Keys while a stage runs (in the director's window):
-    manual     Enter = run the step, s = skip it, c = clear the panes, k = check connections
+    manual     Enter = run the step, s = skip it, c = clear the panes, h = show each pane's
+               host name (types `hostname` in it), k = check connections
                (the same as `connect`), r = reset every site and start again, q = quit
-    --auto     space bar = pause and continue, c = clear the panes, k = check connections,
+    --auto     space bar = pause and continue, c = clear the panes, h = show host names, k = check connections,
                r = reset and start again, q = stop; a key takes effect when the current step ends
 
 A stage is a YAML file in demo/stages/. Nothing but commands is typed into the panes; what a
@@ -153,11 +154,13 @@ class Keyboard:
             key = self.pressed(0.2 if paused else min(0.1, max(0.0, deadline - time.monotonic()))).lower()
             if key == " ":
                 paused = not paused
-                print("      PAUSED   space bar = continue, c = clear the panes, k = check connections, "
+                print("      PAUSED   space bar = continue, c = clear the panes, h = show host names, k = check connections, "
                       "r = reset and start again, q = stop" if paused else "      continuing", flush=True)
                 deadline = time.monotonic()      # the result was on screen for the whole pause
             elif key == "c" and found:
                 clear_panes(found)
+            elif key == "h" and found:
+                show_hostnames(found)
             elif key == "k" and found:
                 reconnect(self.hosts, found, load_vars(self.hosts))
             elif key == "r":
@@ -615,6 +618,16 @@ class Restart(Exception):
     """Raised when the person asks for a reset: wipe every site and begin again."""
 
 
+def show_hostnames(found: dict) -> None:
+    """Type `hostname` into every pane that is at a prompt, so the audience sees which machine
+    each pane is (a pane following a log is left)."""
+    for name, pane in found.items():
+        if ready(name, pane):
+            tmux("send-keys", "-t", pane, "-l", "--", "hostname")
+            tmux("send-keys", "-t", pane, "Enter")
+    time.sleep(0.4)
+
+
 def clear_panes(found: dict) -> None:
     """Clear the screen of every pane that is at a prompt (a pane following a log is left)."""
     for name, pane in found.items():
@@ -647,7 +660,7 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
         if input("Type yes to continue: ").strip().lower() != "yes":
             raise Stop("Not confirmed.")
     if auto:
-        print("Space bar = pause and continue, c = clear the panes, k = check connections, "
+        print("Space bar = pause and continue, c = clear the panes, h = show host names, k = check connections, "
               "r = reset every site and start again, q = stop.\nA key takes effect when the current step ends.\n")
     with Keyboard(auto, getattr(args, 'hosts', None)) as keys:
         for number, step in enumerate(steps, 1):
@@ -660,13 +673,16 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
                 undo or note_progress(path.stem, number, len(steps))
                 continue
             while not auto:
-                answer = input("      Enter = run, s = skip, c = clear the panes, k = check connections, "
+                answer = input("      Enter = run, s = skip, c = clear the panes, h = show host names, k = check connections, "
                                "r = reset and start again, q = quit: ").strip().lower()
                 if answer == "k":
                     reconnect(args.hosts, found, values)
                     continue
                 if answer == "c":
                     clear_panes(found)
+                    continue
+                if answer == "h":
+                    show_hostnames(found)
                     continue
                 if answer == "r":
                     if confirm_reset(input):
