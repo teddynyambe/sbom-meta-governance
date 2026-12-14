@@ -333,19 +333,21 @@ def cmd_ca(args):
             print(f"Root fingerprint (sha256), which sites check when they join:\n  {sha}")
             print("Next: smg ca serve     and, for each site:  smg ca token <site>")
         elif args.ca_cmd == "serve":
+            wanted = os.environ.get("SMG_LOG_COLOR", "")
+            color = "NO_COLOR" not in os.environ and (wanted == "1" or (wanted != "0" and sys.stdout.isatty()))
+            log = lambda m: print(ca.format_log(m, color), flush=True)
             if not (directory / "root.crt").exists():
                 names = args.san or [n for n in os.environ.get("SMG_CA_SANS", "").replace(",", " ").split() if n]
-                sha = ca.init(directory, args.name or os.environ.get("SMG_CA_NAME", "SBOM Governance CA"), names)
-                print(f"Created certificate authority in {directory}; root fingerprint {sha}", flush=True)
-            log = lambda m: print(f"{time.strftime('%H:%M:%SZ', time.gmtime())}  smg-ca  {m}", flush=True)
+                ca.init(directory, args.name or os.environ.get("SMG_CA_NAME", "SBOM Governance CA"), names)
+                log(f"CREATED a new authority in {directory}")
             server = ca.make_server(directory, args.host, args.port, log)
-            log(f"authority '{ca.root_info(directory)['name']}' on https://{args.host}:{args.port}, "
-                f"root {ca.root_info(directory)['sha256']}")
+            log(f"STARTED '{ca.root_info(directory)['name']}' on {args.host}:{args.port}")
+            log(f"ROOT {ca.root_info(directory)['sha256']}")
             signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
-                log("stopped")
+                log("STOPPED")
         elif args.ca_cmd == "token":
             token = ca.new_token(directory, args.site)
             print(f"Enrolment token for site '{args.site}' (works once, for {ca.TOKEN_HOURS} hours):\n  {token}")

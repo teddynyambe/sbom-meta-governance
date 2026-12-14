@@ -23,7 +23,7 @@ steps:
     together:
       - {pane: Mac, run: "cd ~ && rm -rf ~/.config/smg ~/.local/share/smg ~/.local/bin/ota-agent ~/.local/share/ota-agent ~/sbom-meta-governance ~/sbom-governance-demo-build; clear"}
       - {pane: Kali-Demo, run: "cd ~ && rm -rf ~/.config/smg ~/.local/share/smg ~/.local/bin/telematics-agent ~/.local/lib/libj1939dec.so ~/.local/share/telematics-agent ~/.local/share/libj1939dec ~/sbom-meta-governance ~/sbom-governance-demo-build; clear"}
-      - {pane: Daily-Server, run: "cd ~ && rm -rf ~/.config/smg ~/.local/share/smg; clear"}
+      - {pane: Daily-Server, run: "cd ~ && rm -rf ~/.config/smg ~/.local/share/smg; export SMG_CA_TZ=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC); clear"}
   - desc: "Daily-Server: the Yocto build back at its baseline, bash 5.2.21 (a clean rebuild, restored from the build cache). The build uses a layer in the checkout, so the checkout is removed only afterwards"
     pane: Daily-Server
     run: "[ -d ~/sbom-meta-governance ] || git clone -q {{repo}}/sbom-meta-governance.git ~/sbom-meta-governance; (cd ~/uthp-dev/Yocto && source oe-init-build-env build >/dev/null && sed -i '/PREFERRED_VERSION_bash/d' conf/local.conf && bitbake -c clean bash >/dev/null 2>&1 && bitbake bash 2>&1 | grep 'Tasks Summary') && rm -rf ~/sbom-meta-governance"

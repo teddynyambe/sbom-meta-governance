@@ -3,7 +3,7 @@
 #   SMG_CA_SANS="ca.example.org 192.0.2.10" docker compose -f ca/docker-compose.yml up -d --build
 #   docker compose -f ca/docker-compose.yml exec ca smg ca token <site>     # let a site enrol
 #   docker compose -f ca/docker-compose.yml exec ca smg ca sites            # who is enrolled
-#   docker compose -f ca/docker-compose.yml logs -f ca                      # requests and issued certificates
+#   docker compose -f ca/docker-compose.yml logs -f --no-log-prefix ca      # requests and issued certificates
 #
 # SMG_CA_SANS and SMG_CA_NAME are read once, when the authority is first created.
 services:
@@ -18,6 +18,7 @@ services:
     environment:
       SMG_CA_NAME: "${SMG_CA_NAME:-SBOM Governance CA}"
       SMG_CA_SANS: "${SMG_CA_SANS:-}"      # host names and addresses sites use to reach this service
+      TZ: "${SMG_CA_TZ:-UTC}"              # time zone of the times in the log, e.g. America/Denver
     volumes:
       - smg-ca-data:/data                  # root key, issued certificates, directory
 volumes:

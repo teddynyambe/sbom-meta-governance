@@ -57,7 +57,7 @@ smg changes -f
 ```
 
 **Terminal on the authority's host, for Parts 4 and 6:**
-`docker compose -f ca/docker-compose.yml logs -f --tail 20 ca`.
+`docker compose -f ca/docker-compose.yml logs -f --no-log-prefix --tail 20 ca`.
 
 **Browser, Site B:** `smg ui`. For Site A's graph, run
 `ssh -L 8760:localhost:8750 build-server.example.org` and open
@@ -239,7 +239,7 @@ Needs the certificate authority running ([CA.md](CA.md)) and a site that has not
 **Terminal on the authority's host:** follow its log, and keep it visible.
 
 ```bash
-docker compose -f ca/docker-compose.yml logs -f --tail 20 ca
+docker compose -f ca/docker-compose.yml logs -f --no-log-prefix --tail 20 ca
 ```
 
 **Operator:** allow the site to enrol.
@@ -248,7 +248,7 @@ docker compose -f ca/docker-compose.yml logs -f --tail 20 ca
 docker compose -f ca/docker-compose.yml exec ca smg ca token kali
 ```
 ```
-TOKEN     the operator created an enrolment token for site 'kali' (one use, 24 hours)
+# 14:05 TOKEN created for kali (one use, 24 h)
 ```
 
 **On the new site:** first with a wrong token, to show the refusal, then with the real one.
@@ -268,12 +268,12 @@ smg ca join https://ca.example.org:8455 --token <token> --fingerprint <root sha2
 The authority's log tells the story as it happens:
 
 ```
-CSR       from ... for site 'kali': subject CN=kali; names localhost, 127.0.0.1
-REFUSED   site 'kali': no valid enrolment token for site 'kali'
-CSR       from ... for site 'kali': subject C=US,OU=Firmware,O=Example Org,CN=kali; names localhost, 127.0.0.1, kali.demo
-ENROLLED  site 'kali': certificate signed, serial ..., valid until ..., address https://kali.demo:8453
-JOINED    site 'kali' read the directory for the first time ...; it now knows: build-server, mac
-DIRECTORY site 'mac' ... received the current directory: build-server, kali, mac
+# 14:06 CSR kali asks for: localhost, 127.0.0.1
+# 14:06 REFUSED kali: no valid enrolment token
+# 14:06 CSR kali asks for: localhost, 127.0.0.1, kali.demo
+# 14:06 ISSUED kali cert 5f0c2a91 to 2027-12-14
+# 14:06 JOINED kali now sees: build-server, mac
+# 14:07 DIRECTORY sent to mac: build-server, kali, mac
 ```
 
 **On Site B**, within a minute and with no file copied:

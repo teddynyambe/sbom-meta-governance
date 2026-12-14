@@ -26,7 +26,7 @@ steps:
     timeout: 40
     hold: 8
 
-  - desc: "All three sites join at the same time. Each checks the root fingerprint, sends a certificate signing request with its own subject and its one-time token, and receives a certificate signed by the root. The log shows CSR, ENROLLED and JOINED for each"
+  - desc: "All three sites join at the same time. Each checks the root fingerprint, sends a certificate signing request with its own subject and its one-time token, and receives a certificate signed by the root. The log shows CSR, ISSUED and JOINED for each"
     together:
       - pane: Daily-Server
         run: "clear && smg ca join {{ca_url_local}} --token {{token_daily}} --fingerprint {{ca_fingerprint}} --san daily-server.research.colostate.edu --organization \"Colorado State University\" --unit \"Systems Cyber\" --locality \"Fort Collins\" --state Colorado --country US"

@@ -10,6 +10,8 @@ RUN pip install --no-cache-dir . \
 USER smgca
 # The root key lives in /data. Keep it on a volume, and back that volume up.
 ENV SMG_CA_DIR=/data
+# Keywords in the log are coloured, for `docker logs` in a terminal. SMG_LOG_COLOR=0 turns it off.
+ENV SMG_LOG_COLOR=1
 VOLUME /data
 EXPOSE 8455
 ENTRYPOINT ["smg", "ca"]

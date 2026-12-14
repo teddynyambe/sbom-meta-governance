@@ -28,6 +28,7 @@ import re
 import secrets
 import ssl
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -267,6 +268,22 @@ def revoke(directory: Path, site: str) -> dict:
 
 
 # -- the HTTPS service -----------------------------------------------------------------------
+# The first word of every log line is a keyword; these are the colours a terminal shows it in.
+LOG_COLORS = {"ISSUED": 32, "JOINED": 32, "STARTED": 32, "CREATED": 32,                     # green
+              "REFUSED": 31, "REJECTED": 31, "REVOKED": 31, "ERROR": 31,      # red
+              "TOKEN": 33, "CSR": 33, "CANCELLED": 33, "STOPPED": 33,         # yellow
+              "CONNECTED": 36, "DIRECTORY": 36, "ROOT": 36}                   # cyan
+
+
+def format_log(message: str, color: bool = False, now: time.struct_time | None = None) -> str:
+    """One log line: '# HH:MM KEYWORD what happened'."""
+    stamp = time.strftime("# %H:%M", now or time.localtime())
+    word, _, rest = message.partition(" ")
+    if color and word in LOG_COLORS:
+        return f"\033[2m{stamp}\033[0m \033[1;{LOG_COLORS[word]}m{word}\033[0m {rest}".rstrip()
+    return f"{stamp} {message}"
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "smg-ca/1"
@@ -279,8 +296,7 @@ class _Handler(BaseHTTPRequestHandler):
         # about to enrol has none yet.
         subject = (self.request.getpeercert() or {}).get("subject", ())
         self.site = next((value for group in subject for key, value in group if key == "commonName"), None)
-        self.who = f"site '{self.site}'" if self.site else "a client with no certificate yet"
-        self.origin = f"{self.client_address[0]} ({self.who}, {self.request.version()})"
+        self.label = self.site or self.client_address[0]   # how the log names this client
 
     def log_message(self, *args):
         pass
@@ -297,7 +313,7 @@ class _Handler(BaseHTTPRequestHandler):
         log = self.server.log
         try:
             if self.path == "/ca/v1/root":
-                log(f"CONNECTION from {self.origin}: asked for the root certificate (first step of joining)")
+                log(f"CONNECTED {self.label} {self.request.version()}, wants root cert")
                 return self.reply(200, root_info(self.server.directory))
             if self.path == "/ca/v1/sites":
                 doc = listing(self.server.directory)
@@ -306,17 +322,16 @@ class _Handler(BaseHTTPRequestHandler):
                 key = self.site or self.client_address[0]
                 seen = self.server.seen.get(key)
                 if seen is None and self.site:
-                    log(f"JOINED    site '{self.site}' read the directory for the first time from "
-                        f"{self.client_address[0]}; it now knows: {', '.join(n for n in active if n != self.site) or 'no other site yet'}")
+                    log(f"JOINED {self.site} now sees: "
+                        f"{', '.join(n for n in active if n != self.site) or 'no other site yet'}")
                 elif seen != version:
-                    log(f"DIRECTORY {self.who} at {self.client_address[0]} received the current directory: "
-                        f"{', '.join(active) or 'empty'}")
+                    log(f"DIRECTORY sent to {self.label}: {', '.join(active) or 'empty'}")
                 self.server.seen[key] = version
                 return self.reply(200, doc)
-            log(f"CONNECTION from {self.origin}: GET {self.path} -> no such endpoint")
+            log(f"CONNECTED {self.label}: GET {self.path}, no such endpoint")
             self.reply(404, {"error": "no such endpoint"})
         except CAError as err:
-            log(f"ERROR     {self.origin}: {err}")
+            log(f"ERROR {self.label}: {err}")
             self.reply(err.status, {"error": str(err)})
 
     def do_POST(self):
@@ -329,25 +344,24 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(length))
         except ValueError:
-            log(f"REFUSED   enrolment from {self.client_address[0]}: the body is not JSON")
+            log(f"REFUSED {self.client_address[0]}: the body is not JSON")
             return self.reply(400, {"error": "the body is not JSON"})
         site = body.get("site")
         try:
             csr = x509.load_pem_x509_csr(str(body.get("csr", "")).encode())
             names = [str(n.value) for n in csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value]
-            asked = f"subject {csr.subject.rfc4514_string()}; names {', '.join(names)}"
+            asked = f"asks for: {', '.join(names)}"
         except Exception:
             asked = "request not readable"
-        log(f"CSR       from {self.client_address[0]} for site '{site}': {asked}")
+        log(f"CSR {site} {asked}")
         try:
             issued = enroll(self.server.directory, site, body.get("token", ""), body.get("csr", ""),
                             body.get("signing_key", ""), body.get("url", ""))
         except CAError as err:
-            log(f"REFUSED   site '{site}': {err}")
+            log(f"REFUSED {site}: " + str(err).replace(f" for site '{site}'", ""))
             return self.reply(err.status, {"error": str(err)})
         entry = _read_json(self.server.directory / "sites.json")[issued["site"]]
-        log(f"ENROLLED  site '{issued['site']}': certificate signed, serial {entry['serial'][:16]}..., "
-            f"valid until {issued['not_after'][:10]}, address {entry['url'] or '(does not listen)'}")
+        log(f"ISSUED {issued['site']} cert {entry['serial'][:8]} to {issued['not_after'][:10]}")
         self.reply(200, issued)
 
 
@@ -358,7 +372,7 @@ class _Server(ThreadingHTTPServer):
         import sys
         err = sys.exc_info()[1]
         if isinstance(err, ssl.SSLError):
-            self.log(f"REJECTED  connection from {client_address[0]}: TLS handshake failed "
+            self.log(f"REJECTED {client_address[0]}: TLS handshake failed "
                      f"({getattr(err, 'reason', None) or err.__class__.__name__})")
 
 
@@ -379,13 +393,13 @@ def _watch(server: _Server):
         enrolled = set(_read_json(server.directory / "sites.json"))
         for name in set(tokens) - set(now_tokens) - enrolled_before:
             if name not in enrolled:
-                server.log(f"CANCELLED the operator cancelled the unused enrolment token for site '{name}'")
+                server.log(f"CANCELLED unused token for {name}")
         for name, digest in now_tokens.items():
             if tokens.get(name) != digest:
-                server.log(f"TOKEN     the operator created an enrolment token for site '{name}' "
-                           f"(one use, {TOKEN_HOURS} hours)" + (" - a renewal" if name in enrolled else ""))
+                server.log(f"TOKEN created for {name} (one use, {TOKEN_HOURS} h)"
+                           + (", a renewal" if name in enrolled else ""))
         for name in now_revoked - revoked:
-            server.log(f"REVOKED   the operator revoked site '{name}'; other sites drop it at their next directory check")
+            server.log(f"REVOKED {name}; sites drop it at next check")
         tokens, revoked, enrolled_before = now_tokens, now_revoked, enrolled
 
 

@@ -44,15 +44,31 @@ Without Docker the same service runs as `smg ca init --san ca.example.org` then 
 ## Watch the authority
 
 ```bash
-docker compose -f ca/docker-compose.yml logs -f --tail 20 ca
+docker compose -f ca/docker-compose.yml logs -f --no-log-prefix --tail 20 ca
 ```
+
+Every line is `# HH:MM KEYWORD what happened`, short enough for a narrow terminal:
+
+```
+# 14:05 TOKEN created for kali (one use, 24 h)
+# 14:06 CONNECTED 192.0.2.7 TLSv1.3, wants root cert
+# 14:06 CSR kali asks for: localhost, 127.0.0.1, kali.demo
+# 14:06 ISSUED kali cert 5f0c2a91 to 2027-12-14
+# 14:06 JOINED kali now sees: build-server, mac
+```
+
+The keyword is coloured (green: issued, joined; red: refused, rejected, revoked; yellow: token,
+CSR; cyan: connections and the directory). `SMG_LOG_COLOR=0` turns the colours off. Times are
+UTC unless `SMG_CA_TZ` names a time zone when the service is created, for example
+`SMG_CA_TZ=America/Denver`.
 
 | Line starts with | Meaning |
 |---|---|
+| `CREATED`, `STARTED`, `ROOT` | the service created its root (first start only) and started; the root fingerprint sites check when they join |
 | `TOKEN` | the operator created an enrolment token for a site |
-| `CONNECTION` | a client asked for the root certificate, the first step of joining |
-| `CSR` | a signing request arrived: the site name, the subject fields and the names it asks for |
-| `ENROLLED` | the request was accepted and a certificate signed |
+| `CONNECTED` | a client asked for the root certificate, the first step of joining |
+| `CSR` | a signing request arrived: the site name and the names it asks for |
+| `ISSUED` | the request was accepted and a certificate signed: the start of its serial number and its last day |
 | `REFUSED` | the request was turned down, with the reason (wrong or used token, wrong name, ...) |
 | `JOINED` | an enrolled site read the directory for the first time, and which sites it now knows |
 | `DIRECTORY` | a site received a directory that changed since it last looked |

@@ -213,7 +213,7 @@ Watch the CA-Log pane throughout this stage.
       the site to the directory.
    4. The site installs the certificate and the root.
 
-   The log shows `CSR`, `ENROLLED` and `JOINED` for each site.
+   The log shows `CSR`, `ISSUED` and `JOINED` for each site.
 4. **Peers from the directory.** `smg ca status` on each site shows the authority, the site's
    own certificate with its standing (`VALID`), and the other two sites as peers "trusted
    through authority". No file was copied between sites.

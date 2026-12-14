@@ -15,7 +15,7 @@ steps:
     hold: 3
   - desc: "CA-Log: follow the authority's log for the rest of the demonstration. Its first line names the root"
     pane: CA-Log
-    run: "docker compose -f ca/docker-compose.yml logs -f --tail 20 ca"
+    run: "docker compose -f ca/docker-compose.yml logs -f --no-log-prefix --tail 20 ca"
     background: true
     expect: "authority 'SBOM Governance CA' on https"
     timeout: 60

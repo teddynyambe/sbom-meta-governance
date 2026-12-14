@@ -199,7 +199,7 @@ authority service (a Docker container):
 # on the authority's host
 SMG_CA_SANS="ca.example.org" docker compose -f ca/docker-compose.yml up -d --build
 docker compose -f ca/docker-compose.yml exec ca smg ca token laptop      # one-time token for a site
-docker compose -f ca/docker-compose.yml logs -f ca                       # CSRs, enrolments, joins
+docker compose -f ca/docker-compose.yml logs -f --no-log-prefix ca       # CSRs, issued certificates, joins
 
 # on the site
 smg ca join https://ca.example.org:8455 --token <token> --fingerprint <root sha256> \
