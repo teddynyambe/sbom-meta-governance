@@ -14,6 +14,11 @@
     demo/director reset 02               undo one stage (its `undo:` steps); it must be the latest
                                          stage run, so 01 cannot be reset while 02 is in place
     demo/director run 01 --from 4        start at step 4
+
+The short demonstration (about five minutes; the phases are in demo/stages/short/):
+    demo/director prepare                off camera: wipe every site and put back what is not shown
+    demo/director run short              every phase in turn, step by step (--auto: without stopping)
+    demo/director run s2                 one phase by itself
     demo/director vars                   values captured so far (tokens, fingerprints)
 
 Pacing, for `run` (manual or --auto) and `reset`:
@@ -194,11 +199,10 @@ def note_progress(stage: str, step: int, total: int) -> None:
     counted; a completed reset means nothing is installed any more."""
     if stage.startswith("00a"):
         return
-    if stage.startswith("00b"):
-        if step == total:
-            for path in (PROGRESS, STATE):
-                if path.exists():
-                    path.unlink()
+    if stage.startswith(("00b", "p0")):               # the wipe has begun: what was recorded no longer holds
+        for path in (PROGRESS, STATE):
+            if path.exists():
+                path.unlink()
         return
     now = progress()
     done = [name for name in now.get("done", []) if name != stage]
@@ -445,6 +449,8 @@ def cmd_layout(args, hosts) -> None:
         raise Stop("No prompt in: " + ", ".join(failed) + ". Attach and look at the pane. The usual causes: "
                    "the ssh key is not loaded (ssh-add), the host does not accept the key (ssh-copy-id), "
                    "or the host is unknown (log in once by hand).")
+    print("\nPreflight: every site has what the demonstration needs.")
+    run_stage(stage_file("00a"), ids, load_vars(hosts), args, auto=True)
 
 
 def cmd_check(args, hosts) -> None:
@@ -466,8 +472,19 @@ def cmd_check(args, hosts) -> None:
         raise Stop("Not every pane is ready.")
 
 
+def stage_files(track: str = "all") -> list[Path]:
+    """The stage files: the full demonstration (stages/), the short one (stages/short/), or both."""
+    full = sorted((HERE / "stages").glob("*.yaml"))
+    short = sorted((HERE / "stages" / "short").glob("*.yaml"))
+    return {"full": full, "short": short}.get(track, full + short)
+
+
+def short_phases() -> list[Path]:
+    return [p for p in stage_files("short") if not p.name.startswith("p0")]
+
+
 def stage_file(which: str) -> Path:
-    files = sorted((HERE / "stages").glob("*.yaml"))
+    files = stage_files()
     matches = [f for f in files if f.name == which or f.stem == which or f.name.startswith(which)]
     if len(matches) != 1:
         raise Stop(f"'{which}' names {len(matches)} stage files. See: demo/director list")
@@ -475,9 +492,11 @@ def stage_file(which: str) -> Path:
 
 
 def cmd_list(args, hosts) -> None:
-    for path in sorted((HERE / "stages").glob("*.yaml")):
-        stage = yaml.safe_load(path.read_text())
-        print(f"  {path.stem:28} {stage.get('title', '')}   ({len(stage.get('steps') or [])} steps)")
+    for track, name in (("full", "The full demonstration"), ("short", "The short demonstration (demo/director run short)")):
+        print(f"\n{name}")
+        for path in stage_files(track):
+            stage = yaml.safe_load(path.read_text())
+            print(f"  {path.stem:28} {stage.get('title', '')}   ({len(stage.get('steps') or [])} steps)")
 
 
 def members(step: dict) -> list[dict]:
@@ -674,7 +693,7 @@ def reset_and_restart(found: dict, values: dict, args) -> Path:
         STATE.unlink()
     values.clear()
     clear_panes(found)
-    return next(p for p in sorted((HERE / "stages").glob("*.yaml")) if not p.name.startswith("00"))
+    return next(p for p in stage_files("full") if not p.name.startswith("00"))
 
 
 def session_panes(hosts) -> dict:
@@ -685,11 +704,59 @@ def session_panes(hosts) -> dict:
     return found
 
 
+def prepare(found: dict, values: dict, args) -> None:
+    """Wipe every site and put back what the short demonstration does not show."""
+    for path in (PROGRESS, STATE):                    # the wipe begins: what was recorded no longer holds
+        if path.exists():
+            path.unlink()
+    values.clear()
+    values.update(load_vars(args.hosts))              # captured tokens and fingerprints are gone
+    run_stage(stage_file("p0"), found, values, args, auto=True, ask_first=False)
+    PROGRESS.write_text(json.dumps({"done": [], "track": "short"}, indent=2) + "\n")
+
+
+def cmd_prepare(args, hosts) -> None:
+    found = session_panes(hosts)
+    stage = yaml.safe_load(stage_file("p0").read_text())
+    print("\n" + stage.get("confirm", ""))
+    if input("Type yes to continue: ").strip().lower() != "yes":
+        raise Stop("Not confirmed.")
+    prepare(found, {}, args)
+    print("\nEvery site is ready. Start with: demo/director run short     (add --auto to run without stopping)")
+
+
+def run_short(args, hosts, found) -> None:
+    """The short demonstration: its phases one after another, from the first that has not passed."""
+    values = load_vars(hosts)
+    while True:
+        now = progress()
+        todo = [p for p in short_phases() if p.stem not in now.get("done", [])]
+        if not todo:
+            raise Stop("Every phase of the short demonstration has passed. To run it again: demo/director prepare")
+        try:
+            for path in todo:
+                start = int(now.get("step", 0)) + 1 if now.get("stage") == path.stem else 1
+                run_stage(path, found, values, args, start=start, auto=args.auto)
+            print("\nThe short demonstration is complete.")
+            return
+        except Restart:
+            prepare(found, values, args)
+            values.update(load_vars(hosts))
+            print("\nEvery site is ready. Starting again from the first phase.")
+
+
 def cmd_run(args, hosts) -> None:
     found = session_panes(hosts)
+    if args.stage == "short":
+        return run_short(args, hosts, found)
     path, start = stage_file(args.stage), args.start
     values = load_vars(hosts)
-    if start == 1 and path.stem in progress().get("done", []) and not path.name.startswith("00"):
+    if start == 1 and path.parent.name == "short" and path.stem in progress().get("done", []):
+        print(f"\n{path.stem} has already been run to the end. The short phases have no undo: "
+              f"to start again, run demo/director prepare")
+        if not sys.stdin.isatty() or input("  a = run it again anyway, q = quit: ").strip().lower() != "a":
+            raise Stop("Nothing was run.")
+    elif start == 1 and path.stem in progress().get("done", []) and not path.name.startswith(("00", "p0")):
         # Most stages change the sites, so a second run starts from the wrong state and fails
         # part-way. Say so before anything is typed.
         print(f"\n{path.stem} has already been run to the end, and the sites are in the state it left.\n"
@@ -713,7 +780,11 @@ def cmd_run(args, hosts) -> None:
             run_stage(path, found, values, args, start=start, auto=args.auto)
             return
         except Restart:
-            path, start = reset_and_restart(found, values, args), 1
+            if path.parent.name == "short":
+                prepare(found, values, args)
+                path, start = short_phases()[0], 1
+            else:
+                path, start = reset_and_restart(found, values, args), 1
             values.update(load_vars(hosts))
             print(f"\nEvery site is clean. Starting again from {path.stem}.")
 
@@ -765,7 +836,12 @@ def cmd_status(args, hosts) -> None:
     """Which stages have passed, and the next command to run."""
     now = progress()
     done, in_hand, last = now.get("done", []), now.get("stage"), int(now.get("step", 0))
-    files = [p for p in sorted((HERE / "stages").glob("*.yaml")) if not p.name.startswith("00")]
+    touched = done + ([in_hand] if in_hand else [])
+    short = short_phases()
+    track = "short" if now.get("track") == "short" or any(p.stem in touched for p in short) else "full"
+    files = short if track == "short" else [p for p in stage_files("full") if not p.name.startswith("00")]
+    print("The short demonstration" if track == "short" else
+          "The full demonstration   (the short one starts with: demo/director prepare)")
     following = None
     for path in files:
         stage = yaml.safe_load(path.read_text())
@@ -780,15 +856,19 @@ def cmd_status(args, hosts) -> None:
             following = following or (path, steps, 1)
         print(f"  {state:18} {path.stem:26} {stage.get('title', '')}")
     if not done and not in_hand:
-        print("\nNothing is installed (or nothing has been run since the last reset).")
+        print("\nThe sites are prepared: nothing of smg is installed, and the build environments are in place."
+              if track == "short" else "\nNothing is installed (or nothing has been run since the last reset).")
     if following is None:
-        print("\nEvery stage written so far has passed. The next stage has not been built yet.")
+        print("\nEvery phase has passed. To run the short demonstration again: demo/director prepare" if track == "short"
+              else "\nEvery stage has passed.")
         return
     path, steps, number = following
     print(f"\nNext: step {number} of {len(steps)} in {path.stem}")
     print(heading(number, len(steps), steps[number - 1]).lstrip("\n"))
     resume = "" if number == 1 else f" --from {number}"
     print(f"\nRun it with:  demo/director run {path.stem[:2]}{resume}        (add --auto to run without stopping)")
+    if track == "short":
+        print("Or every remaining phase, one after another:  demo/director run short")
 
 
 def cmd_vars(args, hosts) -> None:
@@ -811,6 +891,7 @@ def main() -> None:
     sub.add_parser("vars").set_defaults(func=cmd_vars)
     sub.add_parser("close").set_defaults(func=cmd_close)
     sub.add_parser("clear").set_defaults(func=cmd_clear)
+    sub.add_parser("prepare").set_defaults(func=cmd_prepare)
     connect = sub.add_parser("connect")
     connect.add_argument("--fresh", action="store_true",
                          help="reconnect every ssh pane, also those that still look connected")
@@ -819,7 +900,8 @@ def main() -> None:
     reset.add_argument("what", nargs="?", help="'all', or a stage number to undo just that stage, e.g. 02")
     reset.set_defaults(func=cmd_reset, auto=True)
     run = sub.add_parser("run")
-    run.add_argument("stage", help="a stage file's name or its leading number, e.g. 01")
+    run.add_argument("stage", help="a stage file's name or its leading characters (01, s2), or 'short' "
+                                   "for every phase of the short demonstration in turn")
     run.add_argument("--auto", action="store_true", help="do not stop between steps")
     run.add_argument("--from", dest="start", type=int, default=1, metavar="N", help="start at step N")
     run.set_defaults(func=cmd_run)
@@ -832,9 +914,9 @@ def main() -> None:
     args = parser.parse_args()
     try:
         hosts = load_hosts()
-        if getattr(args, "type_delay", 0) is None:
+        if getattr(args, "type_delay", None) is None:
             args.type_delay = float(hosts.get("type_delay", 0.02))
-        if getattr(args, "hold", 0) is None:
+        if getattr(args, "hold", None) is None:
             args.hold = float(hosts.get("hold", 2.0))
         args.hosts = hosts
         args.func(args, hosts)

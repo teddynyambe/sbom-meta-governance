@@ -1,0 +1,27 @@
+title: "Phase 1: install - download the utility from GitHub, tell each site what it builds, start watching"
+steps:
+  - desc: "Download the utility from GitHub and install it: the same command, typed on all three sites"
+    panes: [Mac, Daily-Server, Kali-Demo]
+    run: "git clone -q {{repo}}/sbom-meta-governance.git && cd sbom-meta-governance && make -s install ui && export PATH=$PWD/.venv/bin:$PATH"
+    expect: "Graph viewer installed"
+    timeout: 600
+    hold: 2
+  - desc: "Tell each site what it builds: the adapters. Daily-Server (platform supplier): a Yocto build. Kali-Demo (telematics supplier): a C library and a Python agent, three chained adapters. Mac (fleet integrator): the OTA agent's manifest. Then start the daemon, which watches the build from now on"
+    together:
+      - pane: Daily-Server
+        run: "clear && smg init --site daily-server --san daily-server.research.colostate.edu --name yocto --adapter yocto --build-dir ~/uthp-dev/Yocto/build --machine uthp --image core-image-uthp >/dev/null && smg service install"
+        timeout: 90
+      - pane: Kali-Demo
+        run: "clear && P=~/sbom-governance-demo-build/telematics && smg init --site kali-demo --san kali-demo.colostate.edu --name telematics --adapter manifest --manifest $P/libj1939dec/sbom-manifest.yaml --adapter manifest --manifest $P/telematics-agent/sbom-manifest.yaml --adapter python-requirements --param dir=$P/telematics-agent >/dev/null && smg service install"
+        timeout: 90
+      - pane: Mac
+        run: "clear && smg init --site mac --name ota-agent --adapter manifest --manifest ~/sbom-governance-demo-build/ota-agent/sbom-manifest.yaml >/dev/null && smg service install"
+        timeout: 90
+    hold: 3
+  - desc: "Each daemon has read its build into its knowledge graph. The Mac's OTA agent depends on bash, openssl and telematics-agent, which other sites build: no version yet, nobody has been asked"
+    together:
+      - {pane: Mac, run: "clear && smg show ota-agent", expect: "telematics-agent"}
+      - {pane: Daily-Server, run: "clear && smg show bash", expect: "5\\.2\\.21"}
+      - {pane: Kali-Demo, run: "clear && smg show telematics-agent", expect: "libj1939dec"}
+    retry: {every: 4, times: 15}
+    hold: 6

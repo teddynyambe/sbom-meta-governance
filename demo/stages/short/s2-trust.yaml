@@ -1,0 +1,51 @@
+title: "Phase 2: trust - a certificate authority, one-time tokens, a refused request, three sites join"
+steps:
+  - desc: "Daily-Server starts the certificate authority and prints the root's fingerprint, which every site checks before it sends anything. The log pane comes alive"
+    pane: Daily-Server
+    run: "clear && SMG_CA_SANS=\"{{ca_sans}}\" docker compose -f ca/docker-compose.yml up -d --build --quiet-build 2>&1 | tail -1; sleep 2; docker compose -f ca/docker-compose.yml exec ca smg ca root"
+    expect: "sha256 fingerprint"
+    capture: {ca_fingerprint: "sha256 fingerprint ([0-9a-f]{64})"}
+    retry: {every: 3, times: 5}
+    timeout: 900
+    hold: 4
+  - desc: "The operator allows each site to enrol: a one-time token per site name, good for one use within 24 hours"
+    pane: Daily-Server
+    run: "clear && for site in daily-server kali-demo mac; do docker compose -f ca/docker-compose.yml exec ca smg ca token $site | head -2; done"
+    expect: "Enrolment token for site 'mac'"
+    capture:
+      token_daily: "site 'daily-server'[^\\n]*\\n\\s+(\\S+)"
+      token_kali: "site 'kali-demo'[^\\n]*\\n\\s+(\\S+)"
+      token_mac: "site 'mac'[^\\n]*\\n\\s+(\\S+)"
+    timeout: 60
+    hold: 4
+
+  - desc: "WITHOUT A VALID TOKEN: Kali tries to join with a token it made up. It knows the address and the fingerprint, and the authority still refuses. The log shows CSR, then REFUSED"
+    pane: Kali-Demo
+    run: "smg ca join {{ca_url}} --token not-a-real-token --fingerprint {{ca_fingerprint}}"
+    expect: "refused"
+    fail_ok: true
+    timeout: 40
+    hold: 8
+
+  - desc: "With their tokens, all three sites join at the same time. Each checks the fingerprint, sends a certificate signing request and receives a certificate signed by the root. The private key never leaves the site. The log shows CSR and ENROLLED for each"
+    together:
+      - pane: Daily-Server
+        run: "clear && smg ca join {{ca_url_local}} --token {{token_daily}} --fingerprint {{ca_fingerprint}} --san daily-server.research.colostate.edu --organization \"Colorado State University\" --country US"
+        expect: "issued by the authority"
+        timeout: 60
+      - pane: Kali-Demo
+        run: "clear && smg ca join {{ca_url}} --token {{token_kali}} --fingerprint {{ca_fingerprint}} --san kali-demo.colostate.edu --organization \"Colorado State University\" --country US"
+        expect: "issued by the authority"
+        timeout: 60
+      - pane: Mac
+        run: "clear && smg ca join {{ca_url_local}} --token {{token_mac}} --fingerprint {{ca_fingerprint}} --organization \"Colorado State University\" --country US"
+        expect: "issued by the authority"
+        timeout: 60
+    hold: 5
+  - desc: "Each site has learned its peers from the authority's directory: no file was copied between sites. (The Mac reaches Daily-Server through an SSH tunnel on this network, so it overrides that one address)"
+    together:
+      - {pane: Mac, run: "clear && smg ca sync >/dev/null; smg peer set daily-server --url {{mac_server_url}} >/dev/null; smg ca status", expect: "daily-server[\\s\\S]*kali-demo", fail_ok: maybe}
+      - {pane: Daily-Server, run: "clear && smg ca sync >/dev/null; smg ca status", expect: "kali-demo[\\s\\S]*\\nmac", fail_ok: maybe}
+      - {pane: Kali-Demo, run: "clear && smg ca sync >/dev/null; smg ca status", expect: "daily-server[\\s\\S]*\\nmac", fail_ok: maybe}
+    retry: {every: 5, times: 12}
+    hold: 6

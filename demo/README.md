@@ -58,6 +58,35 @@ Run them in order. Each one starts from the state the one before it left.
 
 Stages 6, 7 and 9 rebuild bash with bitbake, which takes a few minutes each.
 
+## The short demonstration (about five minutes)
+
+Four phases in [stages/short/](stages/short/), for a live presentation. Each can be run by
+itself, or all of them one after another.
+
+| Phase | What it shows | Commands take |
+|---|---|---|
+| `s1-install` | clone and install on all three sites with one command; `smg init` with each site's adapters; the daemons start watching | about 55 s |
+| `s2-trust` | the authority and its fingerprint; one-time tokens; **a join without a valid token is refused**; three sites join; peers come from the directory | about 80 s |
+| `s3-federation` | signed SBOMs arrived without being asked for; the Mac's graph viewer (pause) | about 10 s |
+| `s4-vulnerable-upgrade` | the supplier builds bash 5.1; the offer carries CVE-2022-3715; Kali adopts on the command line, the Mac declines in the viewer (pause) | about 85 s |
+
+```bash
+demo/director prepare            # off camera, about two minutes: wipe every site, put back what is not shown
+demo/director run short          # every phase in turn; Enter runs the next step
+demo/director run short --auto   # without stopping, except at the two browser pauses
+demo/director run s2             # one phase by itself
+```
+
+`prepare` leaves the Yocto build at bash 5.2.21, the demo applications built and installed
+on the Mac and Kali, the tunnels open, and the CA-Log pane waiting for the authority. The
+short phases have no undo: run `prepare` to start again. `run short` continues from the first
+phase that has not passed, so a run that stopped can be picked up.
+
+The commands take about 3 min 50 s at the default pace. `--hold 1` and `--type-delay 0.01`
+shorten that.
+
+`demo/director layout` runs the preflight check (`00a-check`) itself.
+
 ## Commands
 
 ```bash
