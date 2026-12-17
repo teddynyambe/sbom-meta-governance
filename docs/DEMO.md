@@ -183,7 +183,8 @@ smg decline bash --reason "CVE-2022-3715 is unpatched in 5.1, and this bash woul
 # Declined bash 5.1 from build-server. Still using 5.2.37.
 ```
 
-The offer stays in the graph, greyed and marked *declined*, with the reason and time recorded.
+The declined version leaves the picture in the graph viewer; tick **declined** in its toolbar to
+draw it again, greyed. The decision stays on record with its reason and time (`smg offers`).
 `ota-agent` still depends on bash 5.2.37. The vulnerability is in the consumer's graph as
 evidence about a version it does not use:
 

@@ -24,15 +24,21 @@ MAX_NODES = 400
 MAX_VULN_NODES = 3        # vulnerabilities drawn as nodes for one component, worst first
 
 
-def graph_view(store, focus: str = "", depth: int = 1, offers: list | None = None) -> dict:
+def graph_view(store, focus: str = "", depth: int = 1, offers: list | None = None,
+               declined: bool = False) -> dict:
     """Nodes and edges for display: either the neighbourhood of one component or an overview.
 
     offers: versions peers build that this site has not adopted (Federation.offers()). They are
             drawn beside the version in use and never become the target of a local dependency.
+    declined: also draw offers this site declined. By default a declined offer, and what only
+            it brought into the graph (its dependencies, its vulnerability reports), is left
+            out of the picture. The facts and the decision stay in the graph and in `smg offers`.
     """
     offers = offers or []
     with store.lock:
-        indexes, meta = store.indexes, store.meta
+        hidden = set() if declined else {f"offer/{o['peer']}/{o['component']}" for o in offers if o["declined"]}
+        indexes = {s: index for s, index in store.indexes.items() if s not in hidden}
+        meta = store.meta
         order = sorted(indexes, key=lambda s: {"build": 0, "operating": 1, "federated": 2, "offer": 3}[meta[s]["kind"]])
 
         def holder(name, prefer):
@@ -235,7 +241,8 @@ class App:
         self.route("GET", "/api/changes", lambda q, b: store.changes(int(q.get("since", 0)), int(q.get("limit", 200))))
         self.route("GET", "/api/drift", lambda q, b: store.drift())
         self.route("GET", "/api/graph", lambda q, b: graph_view(store, q.get("focus", ""), int(q.get("depth", 1)),
-                                                                d.federation.offers()))
+                                                                d.federation.offers(),
+                                                                q.get("declined", "") in ("1", "true")))
         self.route("GET", "/api/offers", lambda q, b: d.federation.offers())
         self.route("GET", "/api/vulnerabilities", lambda q, b: store.vulnerabilities(q.get("component", "")))
         self.route("POST", "/api/federation/adopt", lambda q, b: self._decide(b, adopt=True))

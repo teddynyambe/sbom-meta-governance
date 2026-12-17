@@ -17,7 +17,7 @@ steps:
     run: "clear && smg adopt bash && smg show bash"
     expect: "Adopted bash 5\\.1[\\s\\S]*in use +5\\.1"
     hold: 4
-  - pause: "The Mac decides in the graph viewer. Search for bash: the offered node bash 5.1 is joined to a red diamond, CVE-2022-3715 high 7.8. In the Decisions panel press Decline and give the reason (this bash would run our update hooks)"
+  - pause: "The Mac decides in the graph viewer. Search for bash: the offered node bash 5.1 is joined to a red diamond, CVE-2022-3715 high 7.8. In the Decisions panel press Decline and give the reason (this bash would run our update hooks). The declined branch leaves the picture; the decision stays in the panel"
   - desc: "Two sites, one offer, two recorded decisions. The Mac still depends on bash 5.2.21, with its refusal on record with reason and time; Kali depends on 5.1, knowingly"
     together:
       - {pane: Mac, run: "clear && smg offers && smg show bash", expect: "(?=[\\s\\S]*declined 20)(?=[\\s\\S]*in use +5\\.2\\.21)"}

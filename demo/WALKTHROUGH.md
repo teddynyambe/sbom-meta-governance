@@ -444,12 +444,14 @@ Kali's component depend on bash 5.1. `smg show bash` confirms: `in use 5.1`.
 **Pause: the Mac decides in the graph viewer.** Search for `bash`. A dashed edge leads to a
 hollow node, bash 5.1 (offered), joined to a red diamond, CVE-2022-3715 high 7.8. In the
 Decisions panel press **Decline** and type a reason, for example "this bash would run our
-update hooks". Then press Enter in the director's window. If you continue without declining,
+update hooks". The declined bash 5.1 and its vulnerability leave the picture, and the
+Decisions panel keeps the decision with its reason (tick **declined** in the toolbar to draw
+the branch again, greyed). Then press Enter in the director's window. If you continue without declining,
 the last step fails.
 
 > **Say:** "The Mac decides here. The offered bash, and attached to it in red, the
 > vulnerability. My update agent runs bash scripts during every install, so I decline, and I
-> say why."
+> say why. The branch I refused leaves my graph. The decision stays on record."
 
 **Step 4. Two sites, two decisions.**
 

@@ -180,7 +180,11 @@ def test_federated_sbom_is_verified_linked_and_refreshed(build, tmp_path):
         fed.refresh_due(force=True)
         assert fed.offers()[0]["declined"]["reason"] == "CVE-2022-3715 is unpatched"
         assert fed.resolve("producer", "bash") == "5.2.21"
-        assert any(e["type"] == "declined" for e in graph_view(consumer.store, offers=fed.offers())["edges"])
+        view = graph_view(consumer.store, offers=fed.offers())                 # a declined offer is not drawn...
+        assert "bash 5.1" not in {n["label"] for n in view["nodes"]} and "bash 5.2.21" in {n["label"] for n in view["nodes"]}
+        assert not any("CVE-2022-3715" in str(n.get("label")) for n in view["nodes"])
+        shown = graph_view(consumer.store, offers=fed.offers(), declined=True)    # ...unless asked for
+        assert any(e["type"] == "declined" for e in shown["edges"]) and "bash 5.1" in {n["label"] for n in shown["nodes"]}
 
         # Adopting is the consumer's act: only now do its dependents point at the new version.
         fed.adopt("bash")
