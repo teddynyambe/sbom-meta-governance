@@ -20,6 +20,7 @@ The short demonstration (about five minutes; the phases are in demo/stages/short
     demo/director run short              every phase in turn, step by step (--auto: without stopping)
     demo/director run s2                 one phase by itself
     demo/director vars                   values captured so far (tokens, fingerprints)
+    demo/director diagram                a sequence diagram in the browser that follows the short run
 
 Pacing, for `run` (manual or --auto) and `reset`:
     --type-delay 0.005                   seconds between typed characters (default 0.02; 0 = at once)
@@ -90,6 +91,7 @@ import yaml
 HERE = Path(__file__).resolve().parent
 STATE = HERE / ".state.json"
 PROGRESS = HERE / ".progress.json"
+NOW = HERE / ".now.json"            # the step in hand, for the sequence diagram page
 PROMPT_END = "$"
 
 
@@ -204,7 +206,7 @@ def note_progress(stage: str, step: int, total: int) -> None:
     if stage.startswith("00a"):
         return
     if stage.startswith(("00b", "p0")):               # the wipe has begun: what was recorded no longer holds
-        for path in (PROGRESS, STATE):
+        for path in (PROGRESS, STATE, NOW):
             if path.exists():
                 path.unlink()
         return
@@ -684,6 +686,7 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
             if number < start:
                 continue
             print(heading(number, len(steps), step), flush=True)
+            undo or NOW.write_text(json.dumps({"stage": path.stem, "step": number}))
             if "pause" in step:
                 keys.line("      press Enter when done ")
             if "pause" in step or "say" in step or "note" in step:
@@ -743,7 +746,7 @@ def session_panes(hosts) -> dict:
 
 def prepare(found: dict, values: dict, args) -> None:
     """Wipe every site and put back what the short demonstration does not show."""
-    for path in (PROGRESS, STATE):                    # the wipe begins: what was recorded no longer holds
+    for path in (PROGRESS, STATE, NOW):                    # the wipe begins: what was recorded no longer holds
         if path.exists():
             path.unlink()
     values.clear()
@@ -913,6 +916,47 @@ def cmd_vars(args, hosts) -> None:
         print(f"  {name:20} {value}")
 
 
+def cmd_diagram(args, hosts) -> None:
+    """Serve demo/sequence.html on this machine only. The page asks for /now and moves to the
+    step the director is on."""
+    import http.server
+    import webbrowser
+
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            path = self.path.split("?")[0]
+            if path == "/now":
+                now = json.loads(NOW.read_text()) if NOW.exists() else {}
+                pane = panes(hosts.get("session", "smg-demo")).get("CA-Log")
+                lines = []
+                if pane:      # the authority's log, as the CA-Log pane shows it, without colour codes
+                    text = tmux("capture-pane", "-p", "-J", "-t", pane, "-S", "-200", check=False)
+                    lines = [l for l in text.splitlines() if l.startswith("# ")][-200:]
+                body, kind = json.dumps({**now, "log": lines}).encode(), "application/json"
+            elif path in ("/", "/sequence.html"):
+                body, kind = (HERE / "sequence.html").read_bytes(), "text/html; charset=utf-8"
+            else:
+                return self.send_error(404)
+            self.send_response(200)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", args.port), Page)
+    url = f"http://127.0.0.1:{args.port}/"
+    print(f"Sequence diagram at {url}   (Ctrl-C stops it)")
+    args.no_open or webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print()
+
+
 def cmd_close(args, hosts) -> None:
     tmux("kill-session", "-t", hosts.get("session", "smg-demo"), check=False)
     print("Session closed.")
@@ -929,6 +973,10 @@ def main() -> None:
     sub.add_parser("close").set_defaults(func=cmd_close)
     sub.add_parser("clear").set_defaults(func=cmd_clear)
     sub.add_parser("prepare").set_defaults(func=cmd_prepare)
+    diagram = sub.add_parser("diagram")
+    diagram.add_argument("--port", type=int, default=8760)
+    diagram.add_argument("--no-open", action="store_true", help="do not open the browser")
+    diagram.set_defaults(func=cmd_diagram)
     connect = sub.add_parser("connect")
     connect.add_argument("--fresh", action="store_true",
                          help="reconnect every ssh pane, also those that still look connected")

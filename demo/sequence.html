@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Short demonstration: sequence diagram</title>
+<style>
+  :root { --bg:#ffffff; --fg:#1b1f24; --dim:#6b7280; --line:#9aa3af; --box:#f3f5f8; --frame:#c5ccd6;
+          --accent:#0b62d6; --accent-bg:#e3eeff; --note:#fff7d6; --note-line:#d9c25a;
+          --green:#14803c; --red:#c62828; --yellow:#9a6b00; --cyan:#0b7285; }
+  :root[data-theme="dark"] { --bg:#14171c; --fg:#e6e9ee; --dim:#98a1ae; --line:#5b6472; --box:#20252d; --frame:#3a424e;
+          --accent:#6aa8ff; --accent-bg:#1c2c47; --note:#3a3420; --note-line:#8a7a35;
+          --green:#4cc779; --red:#ff6b6b; --yellow:#e5b84a; --cyan:#4fc3d9; }
+  html, body { margin:0; background:var(--bg); color:var(--fg);
+               font:14px/1.35 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+  #top { position:sticky; top:0; z-index:2; background:var(--bg); border-bottom:1px solid var(--frame); }
+  #bar { display:flex; gap:12px; align-items:center; padding:6px 12px; flex-wrap:wrap; }
+  #bar b { font-size:15px; }
+  #where { color:var(--accent); font-weight:600; }
+  #bar .keys { margin-left:auto; color:var(--dim); font-size:12px; }
+  #bar button { font:inherit; font-size:12px; color:var(--fg); background:var(--box); border:1px solid var(--frame);
+                border-radius:5px; padding:2px 8px; cursor:pointer; }
+  #bar button.on { background:var(--accent-bg); border-color:var(--accent); color:var(--accent); }
+  svg { display:block; width:100%; height:auto; }
+  text { fill:var(--fg); font-family:inherit; }
+  .head rect { fill:var(--box); stroke:var(--fg); stroke-width:1.2; }
+  .head .name { font-weight:700; font-size:15px; }
+  .head .type { font-size:12px; fill:var(--dim); }
+  .life { stroke:var(--line); stroke-width:1.2; stroke-dasharray:6 5; }
+  .frame { fill:none; stroke:var(--frame); stroke-width:1.2; }
+  .tag { fill:var(--box); stroke:var(--frame); stroke-width:1.2; }
+  .tagtext { font-weight:700; font-size:13px; }
+  .steptitle { font-weight:600; font-size:13px; fill:var(--dim); }
+  .band { fill:transparent; }
+  .msg { stroke:var(--fg); stroke-width:1.5; fill:none; }
+  .msg.reply { stroke-dasharray:7 4; }
+  .label { font-size:13.5px; font-weight:600; paint-order:stroke; stroke:var(--bg); stroke-width:5px; stroke-linejoin:round; }
+  .sub { font-size:12px; fill:var(--dim); paint-order:stroke; stroke:var(--bg); stroke-width:5px; stroke-linejoin:round; }
+  .note rect { fill:var(--note); stroke:var(--note-line); }
+  .note text { font-size:13px; }
+  .chip { font:700 11.5px ui-monospace, Menlo, monospace; }
+  .chip.green { fill:var(--green); } .chip.red { fill:var(--red); }
+  .chip.yellow { fill:var(--yellow); } .chip.cyan { fill:var(--cyan); }
+  .step { cursor:pointer; transition:opacity .25s; }
+  .step.future { opacity:.16; }
+  .step.current .band { fill:var(--accent-bg); }
+  .step.current .steptitle { fill:var(--accent); }
+  .step.current .msg { stroke-width:2.2; }
+  .phase.future .frame, .phase.future .tag, .phase.future .tagtext { opacity:.35; }
+  .chip.wait { opacity:.3; }
+  #log { position:fixed; right:12px; bottom:12px; width:min(580px, calc(100% - 24px)); max-height:32vh; overflow:auto;
+         background:var(--box); border:1px solid var(--frame); border-radius:6px; padding:6px 10px;
+         font:12px/1.5 ui-monospace, Menlo, monospace; box-shadow:0 2px 10px rgba(0,0,0,.18); }
+  #log .h { font-family:-apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color:var(--dim); margin-bottom:2px; }
+  #log .t { color:var(--dim); }
+  #log .new { background:var(--accent-bg); }
+  #log.hidden, #log.off { display:none; }
+  body { padding-bottom:34vh; }
+</style>
+</head>
+<body>
+<div id="top">
+  <div id="bar">
+    <b>sd Short demonstration</b>
+    <span id="where"></span>
+    <button id="follow" title="Follow the director (f)">follow</button>
+    <button id="all" title="Show every step (a)">all</button>
+    <button id="theme" title="Light or dark (t)">theme</button>
+    <span class="keys">← → step · a all · f follow · l log · t theme · click a step</span>
+  </div>
+  <svg id="heads"></svg>
+</div>
+<svg id="body"></svg>
+<div id="log" class="hidden"><div class="h">Live: the authority's log (CA-Log pane). A log word in the diagram lights up when its line appears.</div><div id="lines"></div></div>
+
+<script>
+// One lifeline per site. The authority runs on Daily-Server; its log is the CA-Log pane.
+const LIFE = {
+  K:  {x: 95,  name: "Kali-Demo",    type: "telematics supplier"},
+  M:  {x: 335, name: "Mac",          type: "fleet integrator"},
+  D:  {x: 575, name: "Daily-Server", type: "platform supplier"},
+  CA: {x: 835, name: "Authority",    type: "certificate authority (CA-Log)"},
+};
+const W = 1010;
+const SITE = {K: "kali-demo", M: "mac", D: "daily-server"};
+const BY_SITE = ["CSR", "ISSUED", "REFUSED", "JOINED"];   // log words whose line names the site
+const CHIPS = [];       // {node, word, site, nth}: lit once the authority's log has that line
+const counted = {};
+const CHIP = {CREATED:"green", STARTED:"green", ISSUED:"green", JOINED:"green", REFUSED:"red", REVOKED:"red",
+              TOKEN:"yellow", CSR:"yellow", CONNECTED:"cyan", DIRECTORY:"cyan", ROOT:"cyan"};
+
+// m: [from, to, label, sub, log]   from == to is an action inside one site
+// r: the same, drawn dashed (a reply)      n: [[sites], text] a note across lifelines
+const PHASES = [
+ {id: "s1-install", title: "Phase 1: install", steps: [
+  {t: "Download and install", rows: [
+    {n: [["K","M","D"], "git clone + make install: the same program at every site, from GitHub"]}]},
+  {t: "Tell each site what it builds; the daemon starts watching", rows: [
+    {m: ["D","D", "Yocto build metadata → knowledge graph", "adapter: yocto"]},
+    {m: ["K","K", "C library + Python agent → knowledge graph", "adapters: manifest, manifest, python-requirements"]},
+    {m: ["M","M", "ota-agent manifest → knowledge graph", "adapter: manifest"]}]},
+  {t: "What each site found", rows: [
+    {m: ["M","M", "needs bash, openssl, telematics-agent", "names only: the versions are not known yet"]}]},
+ ]},
+ {id: "s2-trust", title: "Phase 2: trust", steps: [
+  {t: "Start the authority", rows: [
+    {m: ["D","CA", "start the authority", "docker compose up", "CREATED STARTED"]},
+    {r: ["CA","D", "root fingerprint", "SHA-256 of the root certificate", "ROOT"]}]},
+  {t: "One-time tokens", rows: [
+    {m: ["D","CA", "smg ca token, for three site names"]},
+    {r: ["CA","D", "3 one-time tokens", "one use, 24 hours, one site name each", "TOKEN"]},
+    {n: [["K","M","D"], "the operator gives each site its token and the fingerprint (outside the system)"]}]},
+  {t: "A join without a valid token", rows: [
+    {m: ["K","CA", "GET root certificate", "", "CONNECTED"]},
+    {r: ["CA","K", "root certificate", "Kali checks it against the fingerprint"]},
+    {m: ["K","CA", "CSR + a made-up token", "", "CSR"]},
+    {r: ["CA","K", "403 refused: no valid token", "", "REFUSED"]}]},
+  {t: "Three sites join", rows: [
+    {n: [["K","M","D"], "each site makes a private key, which never leaves it, and checks the root's fingerprint"]},
+    {m: ["D","CA", "CSR + token + signing public key", "", "CSR"]},
+    {r: ["CA","D", "certificate for daily-server", "signed by the root", "ISSUED"]},
+    {m: ["K","CA", "CSR + token + signing public key", "", "CSR"]},
+    {r: ["CA","K", "certificate for kali-demo", "signed by the root", "ISSUED"]},
+    {m: ["M","CA", "CSR + token + signing public key", "", "CSR"]},
+    {r: ["CA","M", "certificate for mac", "signed by the root", "ISSUED"]}]},
+  {t: "Partners from the directory", rows: [
+    {m: ["M","CA", "GET directory", "mutual TLS: the Mac shows its new certificate"]},
+    {r: ["CA","M", "peers: daily-server, kali-demo", "each with certificate, address, signing key", "JOINED"]},
+    {m: ["D","CA", "GET directory"]},
+    {r: ["CA","D", "peers: kali-demo, mac", "", "JOINED"]},
+    {m: ["K","CA", "GET directory"]},
+    {r: ["CA","K", "peers: daily-server, mac", "", "JOINED"]}]},
+ ]},
+ {id: "s3-federation", title: "Phase 3: federation", steps: [
+  {t: "SBOMs arrive by themselves (the authority is not involved)", rows: [
+    {m: ["M","D", "GET SBOM: bash, openssl", "mutual TLS, both certificates checked"]},
+    {r: ["D","M", "signed SBOMs: bash 5.2.21, openssl", "signed with Daily-Server's signing key"]},
+    {m: ["M","K", "GET SBOM: telematics-agent", "mutual TLS"]},
+    {r: ["K","M", "signed SBOM: telematics-agent", "includes libj1939dec, python-can"]},
+    {m: ["K","D", "GET SBOM: bash, python3-can", "mutual TLS"]},
+    {r: ["D","K", "signed SBOMs: bash 5.2.21, python3-can"]},
+    {n: [["K","M"], "each consumer verifies the signature and adds the SBOM to its knowledge graph"]}]},
+  {t: "Open the graph viewer", rows: [
+    {m: ["M","M", "smg ui", "the Mac's knowledge graph in the browser"]}]},
+  {t: "Pause: look at the graph", rows: [
+    {m: ["M","M", "ota-agent → bash, openssl, telematics-agent", "the versions are filled in now"]}]},
+ ]},
+ {id: "s4-vulnerable-upgrade", title: "Phase 4: a vulnerable upgrade", steps: [
+  {t: "The supplier rebuilds bash", rows: [
+    {m: ["D","D", "bitbake bash 5.1", "Yocto's cve-check: CVE-2022-3715 unpatched"]}]},
+  {t: "Both consumers are offered it", rows: [
+    {m: ["M","D", "GET SBOM: bash", "the regular refresh"]},
+    {r: ["D","M", "signed SBOM: bash 5.1 + CVE-2022-3715"]},
+    {m: ["K","D", "GET SBOM: bash", "the regular refresh"]},
+    {r: ["D","K", "signed SBOM: bash 5.1 + CVE-2022-3715"]},
+    {n: [["K","M"], "kept as an OFFER: both still depend on bash 5.2.21 until a person decides"]}]},
+  {t: "Kali accepts", rows: [
+    {m: ["K","K", "smg adopt bash", "now depends on bash 5.1, with the CVE on record"]}]},
+  {t: "Pause: the Mac rejects, in the viewer", rows: [
+    {m: ["M","M", "Decline, with a reason", "stays on bash 5.2.21; the offered branch leaves the graph"]}]},
+  {t: "Two decisions", rows: [
+    {n: [["K","M"], "one offer, two recorded decisions: Kali adopted 5.1, the Mac declined it"]}]},
+ ]},
+];
+
+const NS = "http://www.w3.org/2000/svg";
+function el(parent, tag, attrs, text) {
+  const node = document.createElementNS(NS, tag);
+  for (const k in attrs || {}) node.setAttribute(k, attrs[k]);
+  if (text !== undefined) node.textContent = text;
+  parent.appendChild(node);
+  return node;
+}
+
+// Lifeline heads, kept at the top of the window.
+const heads = document.getElementById("heads");
+heads.setAttribute("viewBox", `0 0 ${W} 58`);
+for (const key in LIFE) {
+  const l = LIFE[key], g = el(heads, "g", {class: "head"});
+  el(g, "rect", {x: l.x - 88, y: 6, width: 176, height: 46, rx: 3});
+  el(g, "text", {x: l.x, y: 26, "text-anchor": "middle", class: "name"}, l.name);
+  el(g, "text", {x: l.x, y: 43, "text-anchor": "middle", class: "type"}, l.type);
+}
+
+const body = document.getElementById("body");
+const defs = el(body, "defs");
+const solid = el(defs, "marker", {id: "solid", markerWidth: 11, markerHeight: 9, refX: 10, refY: 4.5, orient: "auto"});
+el(solid, "path", {d: "M0,0 L11,4.5 L0,9 Z", fill: "context-stroke"});
+const open = el(defs, "marker", {id: "open", markerWidth: 11, markerHeight: 9, refX: 10, refY: 4.5, orient: "auto"});
+el(open, "path", {d: "M0,0 L11,4.5 L0,9", fill: "none", stroke: "context-stroke", "stroke-width": 1.4});
+
+const lifelines = el(body, "g");
+const STEPS = [];        // {id, phase, node, label}
+let y = 14;
+for (const phase of PHASES) {
+  const top = y, pg = el(body, "g", {class: "phase"});
+  y += 34;
+  phase.steps.forEach((step, index) => {
+    const id = `${phase.id}/${index + 1}`, start = y;
+    const g = el(pg, "g", {class: "step", "data-id": id});
+    const band = el(g, "rect", {class: "band", x: 8, y: start, width: W - 16, height: 10, rx: 4});
+    el(g, "text", {x: 18, y: y + 18, class: "steptitle"}, `${index + 1}/${phase.steps.length}  ${step.t}`);
+    y += 30;
+    for (const row of step.rows) {
+      if (row.n) {
+        const xs = row.n[0].map(k => LIFE[k].x), x1 = Math.min(...xs) - 70, x2 = Math.max(...xs) + 70;
+        const n = el(g, "g", {class: "note"});
+        el(n, "rect", {x: x1, y: y, width: x2 - x1, height: 26, rx: 4});
+        el(n, "text", {x: (x1 + x2) / 2, y: y + 17.5, "text-anchor": "middle"}, row.n[1]);
+        y += 40;
+        continue;
+      }
+      const reply = !!row.r, [from, to, label, sub, log] = row.m || row.r;
+      const a = LIFE[from].x, b = LIFE[to].x, line = y + 20;
+      if (from === to) {
+        el(g, "path", {class: "msg", d: `M${a},${line - 8} h34 v18 H${a + 2}`, "marker-end": "url(#solid)"});
+        el(g, "text", {x: a + 44, y: line - 2, class: "label"}, label);
+        if (sub) el(g, "text", {x: a + 44, y: line + 15, class: "sub"}, sub);
+      } else {
+        el(g, "line", {class: "msg" + (reply ? " reply" : ""), x1: a, y1: line, x2: b + (b > a ? -2 : 2), y2: line,
+                       "marker-end": reply ? "url(#open)" : "url(#solid)"});
+        const mid = Math.abs(b - a) > 300 ? (a < b ? a + 150 : a - 150) : (a + b) / 2;   // long arrows: label near the sender
+        el(g, "text", {x: mid, y: line - 7, "text-anchor": "middle", class: "label"}, label);
+        if (sub) el(g, "text", {x: mid, y: line + 15, "text-anchor": "middle", class: "sub"}, sub);
+      }
+      if (log) {
+        let cx = LIFE.CA.x + 14;
+        const site = BY_SITE.length && SITE[from === "CA" ? to : from];
+        for (const word of log.split(" ")) {
+          const node = el(g, "text", {x: cx, y: line + 4, class: "chip " + CHIP[word]}, word);
+          const key = word + (BY_SITE.includes(word) ? " " + site : "");
+          counted[key] = (counted[key] || 0) + 1;
+          CHIPS.push({node, word, site: BY_SITE.includes(word) ? site : "", nth: counted[key]});
+          cx += word.length * 7.4 + 8;
+        }
+      }
+      y += sub ? 48 : 40;
+    }
+    band.setAttribute("height", y - start - 4);
+    g.addEventListener("click", () => { follow = false; show(STEPS.findIndex(s => s.id === id)); });
+    STEPS.push({id, phase: pg, node: g, label: `${phase.title} · ${index + 1}/${phase.steps.length} ${step.t}`});
+    y += 6;
+  });
+  el(pg, "rect", {class: "frame", x: 4, y: top, width: W - 8, height: y - top, rx: 3});
+  const tw = phase.title.length * 7.6 + 22;
+  el(pg, "path", {class: "tag", d: `M4,${top} h${tw} v16 l-10,10 H4 Z`});
+  el(pg, "text", {x: 12, y: top + 18, class: "tagtext"}, phase.title);
+  y += 16;
+}
+body.setAttribute("viewBox", `0 0 ${W} ${y}`);
+for (const key in LIFE) el(lifelines, "line", {class: "life", x1: LIFE[key].x, y1: 0, x2: LIFE[key].x, y2: y});
+
+// Which step is shown. -1 = everything.
+let current = -1, follow = location.protocol.startsWith("http");
+function show(index, scroll = true) {
+  current = Math.max(-1, Math.min(STEPS.length - 1, index));
+  STEPS.forEach((s, i) => {
+    s.node.classList.toggle("current", i === current);
+    s.node.classList.toggle("future", current >= 0 && i > current);
+  });
+  for (const pg of body.querySelectorAll(".phase"))
+    pg.classList.toggle("future", current >= 0 && !pg.querySelector(".step:not(.future)"));
+  document.getElementById("where").textContent = current < 0 ? "every step" : STEPS[current].label;
+  document.getElementById("follow").classList.toggle("on", follow);
+  document.getElementById("all").classList.toggle("on", current < 0);
+  if (scroll && current >= 0) {
+    const box = STEPS[current].node.getBoundingClientRect(), headroom = document.getElementById("top").offsetHeight;
+    window.scrollTo({top: window.scrollY + box.top - headroom - 40, behavior: "smooth"});
+  }
+}
+function theme(next) {
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("theme", next); } catch (e) {}
+}
+let saved = null;
+try { saved = localStorage.getItem("theme"); } catch (e) {}
+theme(saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+
+document.getElementById("theme").onclick = () => theme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+document.getElementById("all").onclick = () => { follow = false; show(-1); };
+document.getElementById("follow").onclick = () => { follow = !follow; show(current, false); };
+addEventListener("keydown", e => {
+  if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === " ") { follow = false; show(current + 1); e.preventDefault(); }
+  else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { follow = false; show(current - 1); e.preventDefault(); }
+  else if (e.key === "a") { follow = false; show(-1); }
+  else if (e.key === "f") { follow = !follow; show(current, false); }
+  else if (e.key === "t") document.getElementById("theme").click();
+  else if (e.key === "l") document.getElementById("log").classList.toggle("off");
+});
+
+// The authority's log: show the newest lines, and light each log word in the diagram whose
+// line has appeared (the second CSR from Kali lights when the second such line appears).
+let shown = [];
+function showLog(lines) {
+  const box = document.getElementById("log"), list = document.getElementById("lines");
+  box.classList.toggle("hidden", !lines.length);
+  for (const c of CHIPS) {
+    const hits = lines.filter(l => {
+      const words = l.split(" ");                    // "# 10:42 ISSUED kali-demo cert ..."
+      return words[2] === c.word && (!c.site || (words[3] || "").replace(/:$/, "") === c.site);
+    }).length;
+    c.node.classList.toggle("wait", hits < c.nth);
+  }
+  if (lines.join("\n") === shown.join("\n")) return;
+  const fresh = new Set(lines.slice(shown.length > 0 ? shown.length : lines.length));
+  list.textContent = "";
+  for (const l of lines.slice(-12)) {
+    const row = document.createElement("div"), words = l.split(" ");
+    if (fresh.has(l)) row.className = "new";
+    const t = document.createElement("span"); t.className = "t"; t.textContent = words.slice(0, 2).join(" ") + " ";
+    const w = document.createElement("b"); w.textContent = words[2] || "";
+    w.style.color = `var(--${CHIP[words[2]] || "fg"})`;
+    row.append(t, w, " " + words.slice(3).join(" "));
+    list.appendChild(row);
+  }
+  box.scrollTop = box.scrollHeight;
+  shown = lines;
+}
+
+// Served by `demo/director diagram`, the page follows the step the director is on.
+let last = "";
+async function poll() {
+  try {
+    const now = await (await fetch("now", {cache: "no-store"})).json();
+    showLog(now.log || []);
+    if (!follow) return;
+    const id = now.stage ? `${now.stage}/${now.step}` : "";
+    if (id === last) return;
+    last = id;
+    const index = STEPS.findIndex(s => s.id === id);
+    if (index >= 0) show(index);
+    else if (!id || now.stage.startsWith("p0")) show(-1);
+  } catch (e) {}
+}
+show(-1);
+if (location.protocol.startsWith("http")) setInterval(poll, 600);
+</script>
+</body>
+</html>

@@ -77,6 +77,21 @@ demo/director run short --auto   # without stopping, except at the two browser p
 demo/director run s2             # one phase by itself
 ```
 
+A sequence diagram of the short track (SysML v1 / UML notation: one lifeline per site and
+one for the authority, solid arrows for requests, dashed for replies) opens in the browser,
+to put beside the tmux window:
+
+```bash
+demo/director diagram            # http://127.0.0.1:8760/, in a third terminal; Ctrl-C stops it
+```
+
+It follows the director: the step being run is highlighted and the steps still to come are
+faded. The authority's log is shown live in a corner, and each log word in the diagram (CSR,
+ISSUED, ...) lights up when its line appears in the CA-Log pane. The messages between sites
+(phase 3 and 4) are shown with their step; they do not pass the authority, so its log does
+not see them. Arrow keys step by hand, `a` shows everything, `f` follows the director again,
+`l` hides the log.
+
 `prepare` leaves the Yocto build at bash 5.2.21, the demo applications built and installed
 on the Mac and Kali, the tunnels open, and the CA-Log pane waiting for the authority. The
 short phases have no undo: run `prepare` to start again. `run short` continues from the first
