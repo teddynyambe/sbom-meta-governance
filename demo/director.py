@@ -55,6 +55,7 @@ step is for is its `desc`, shown in green in the director's window as "#### 3/16
         hold: 3                             # seconds to leave the result on screen (--auto)
         capture: {token: "token: (\\S+)"}   # keep part of the output as {{token}}
         fail_ok: true                       # the command is expected to exit non-zero (maybe: either)
+        clear_first: true                   # clear the pane before typing, so the command stays visible
         background: true                    # do not wait for a prompt (a log that keeps running)
         retry: {every: 10, times: 12}       # run again until `expect` matches
       - desc: "The same command typed in several panes at the same time"
@@ -580,6 +581,14 @@ def run_once(group: list[dict], found: dict, values: dict, args, last: bool) -> 
     """Type every member's command at the same time and wait for all of them. Returns what
     went wrong, one line for each pane; an empty list means every pane passed."""
     commands = {m["pane"]: fill(m["run"], values) for m in group}
+    fresh = [found[m["pane"]] for m in group if m.get("clear_first")]
+    for pane in fresh:      # cleared before typing, so the command stays on screen above its output
+        tmux("send-keys", "-t", pane, "-l", "--", "clear")
+        tmux("send-keys", "-t", pane, "Enter")
+    if fresh:
+        time.sleep(0.4)
+        for pane in fresh:
+            tmux("clear-history", "-t", pane)
     type_together([(found[m["pane"]], commands[m["pane"]]) for m in group], args.type_delay)
     time.sleep(0.5)
     started = time.monotonic()

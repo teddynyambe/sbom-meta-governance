@@ -34,7 +34,8 @@ steps:
         expect: "issued by the authority"
         timeout: 60
       - pane: Kali-Demo
-        run: "clear && smg ca join {{ca_url}} --token {{token_kali}} --fingerprint {{ca_fingerprint}} --san kali-demo.colostate.edu --organization \"Colorado State University\" --country US"
+        clear_first: true
+        run: "smg ca join {{ca_url}} --token {{token_kali}} --fingerprint {{ca_fingerprint}} --san kali-demo.colostate.edu --organization \"Colorado State University\" --country US"
         expect: "issued by the authority"
         timeout: 60
       - pane: Mac
