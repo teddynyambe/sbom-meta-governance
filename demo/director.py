@@ -687,10 +687,14 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
             if number < start:
                 continue
             print(heading(number, len(steps), step), flush=True)
-            undo or NOW.write_text(json.dumps({"stage": path.stem, "step": number}))
+
+            def mark(state: str) -> None:      # for the sequence diagram: waiting, running, done
+                undo or NOW.write_text(json.dumps({"stage": path.stem, "step": number, "state": state}))
+            mark("running" if auto or "pause" in step else "waiting")
             if "pause" in step:
                 keys.line("      press Enter when done ")
             if "pause" in step or "say" in step or "note" in step:
+                mark("done")
                 undo or note_progress(path.stem, number, len(steps))
                 continue
             while not auto:
@@ -715,12 +719,14 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
             if not auto and answer == "s":
                 undo or note_progress(path.stem, number, len(steps))
                 continue
+            mark("running")
             try:
                 run_step(step, found, values, args)
             except Stop as problem:
                 raise Stop(f"Step {number} failed: {problem}\n"
                            f"Fix it, then continue with: demo/director run {path.stem} --from {number}")
             print("      ok", flush=True)
+            mark("done")
             undo or note_progress(path.stem, number, len(steps))
             if auto:
                 keys.breathe(float(step.get("hold", args.hold)) * getattr(args, "hold_scale", 1.0), number, found)
@@ -925,6 +931,13 @@ def director_now(hosts) -> dict:
     if pane:
         text = tmux("capture-pane", "-p", "-J", "-t", pane, "-S", "-300", check=False)
         lines = [line.rstrip() for line in text.splitlines() if line.startswith("# ")][-200:]
+    # Only this run's authority: the pane may still show the log of the one before the wipe.
+    starts = [i for i, line in enumerate(lines) if line.split(" ")[2:3] in (["CREATED"], ["STARTED"])]
+    if starts:
+        first = starts[-1]
+        lines = lines[first - 1 if first and lines[first - 1].split(" ")[2:3] == ["CREATED"] else first:]
+    if not now.get("stage") or now["stage"].startswith(("p0", "s1", "00", "01", "02")):
+        lines = []                                    # no authority exists yet in this run
     return {**now, "log": lines}
 
 
