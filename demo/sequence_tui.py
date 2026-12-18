@@ -77,15 +77,8 @@ def build(data: dict, width: int):
             lifelines(r)
             canvas.put(r, 1, f" {index + 1}/{len(phase['steps'])} {step['title']} ", "title")
             mine = []
-            for element, row in enumerate(step["rows"], 1):
-                if "n" in row:                               # a note across lifelines
-                    keys, text = row["n"]
-                    lo, hi = min(xs[k] for k in keys), max(xs[k] for k in keys)
-                    r = canvas.row(number, element)
-                    lifelines(r)
-                    text = f" {text} "[: width - 2]
-                    canvas.put(r, max(1, min((lo + hi) // 2 - len(text) // 2, width - 1 - len(text))), text, "note")
-                    mine.append({"kind": "note", "line": r, "chips": []})
+            for element, row in enumerate([r for r in step["rows"] if "n" not in r], 1):
+                if "n" in row:        # a note, not a message: the browser page shows it, this view does not
                     continue
                 reply = "r" in row
                 sender, receiver, label, sub, log = (list(row["m"] if "m" in row else row["r"]) + ["", ""])[:5]
