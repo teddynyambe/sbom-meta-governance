@@ -1,0 +1,96 @@
+{
+ "title": "Short demonstration",
+ "lifelines": {
+  "K": {"name": "Kali-Demo", "type": "telematics supplier", "site": "kali-demo"},
+  "M": {"name": "Mac", "type": "fleet integrator", "site": "mac"},
+  "D": {"name": "Daily-Server", "type": "platform supplier", "site": "daily-server"},
+  "CA": {"name": "Authority", "type": "certificate authority", "site": ""}
+ },
+ "phases": [
+  {"id": "s1-install", "title": "Phase 1: install", "steps": [
+   {"title": "Download and install", "rows": [
+    {"n": [["K", "M", "D"], "git clone + make install: the same program at every site, from GitHub"]}
+   ]},
+   {"title": "Tell each site what it builds; the daemon starts watching", "rows": [
+    {"m": ["D", "D", "Yocto build metadata → knowledge graph", "adapter: yocto"]},
+    {"m": ["K", "K", "C library + Python agent → knowledge graph", "adapters: manifest, manifest, python-requirements"]},
+    {"m": ["M", "M", "ota-agent manifest → knowledge graph", "adapter: manifest"]}
+   ]},
+   {"title": "What each site found", "rows": [
+    {"m": ["M", "M", "needs bash, openssl, telematics-agent", "names only: the versions are not known yet"]}
+   ]}
+  ]},
+  {"id": "s2-trust", "title": "Phase 2: trust", "steps": [
+   {"title": "Start the authority", "rows": [
+    {"m": ["D", "CA", "start the authority", "docker compose up", "CREATED STARTED"]},
+    {"r": ["CA", "D", "root fingerprint", "SHA-256 of the root certificate", "ROOT"]}
+   ]},
+   {"title": "One-time tokens", "rows": [
+    {"m": ["D", "CA", "smg ca token, for three site names"]},
+    {"r": ["CA", "D", "3 one-time tokens", "one use, 24 hours, one site name each", "TOKEN"]},
+    {"n": [["K", "M", "D"], "the operator gives each site its token and the fingerprint (outside the system)"]}
+   ]},
+   {"title": "A join without a valid token", "rows": [
+    {"m": ["K", "CA", "GET root certificate", "", "CONNECTED"]},
+    {"r": ["CA", "K", "root certificate", "Kali checks it against the fingerprint"]},
+    {"m": ["K", "CA", "CSR + a made-up token", "", "CSR"]},
+    {"r": ["CA", "K", "403 refused: no valid token", "", "REFUSED"]}
+   ]},
+   {"title": "Three sites join", "rows": [
+    {"n": [["K", "M", "D"], "each site makes a private key, which never leaves it, and checks the root's fingerprint"]},
+    {"m": ["D", "CA", "CSR + token + signing public key", "", "CSR"]},
+    {"r": ["CA", "D", "certificate for daily-server", "signed by the root", "ISSUED"]},
+    {"m": ["K", "CA", "CSR + token + signing public key", "", "CSR"]},
+    {"r": ["CA", "K", "certificate for kali-demo", "signed by the root", "ISSUED"]},
+    {"m": ["M", "CA", "CSR + token + signing public key", "", "CSR"]},
+    {"r": ["CA", "M", "certificate for mac", "signed by the root", "ISSUED"]}
+   ]},
+   {"title": "Partners from the directory", "rows": [
+    {"m": ["M", "CA", "GET directory", "mutual TLS: the Mac shows its new certificate"]},
+    {"r": ["CA", "M", "peers: daily-server, kali-demo", "each with certificate, address, signing key", "JOINED"]},
+    {"m": ["D", "CA", "GET directory"]},
+    {"r": ["CA", "D", "peers: kali-demo, mac", "", "JOINED"]},
+    {"m": ["K", "CA", "GET directory"]},
+    {"r": ["CA", "K", "peers: daily-server, mac", "", "JOINED"]}
+   ]}
+  ]},
+  {"id": "s3-federation", "title": "Phase 3: federation", "steps": [
+   {"title": "SBOMs arrive by themselves (the authority is not involved)", "rows": [
+    {"m": ["M", "D", "GET SBOM: bash, openssl", "mutual TLS, both certificates checked"]},
+    {"r": ["D", "M", "signed SBOMs: bash 5.2.21, openssl", "signed with Daily-Server's signing key"]},
+    {"m": ["M", "K", "GET SBOM: telematics-agent", "mutual TLS"]},
+    {"r": ["K", "M", "signed SBOM: telematics-agent", "includes libj1939dec, python-can"]},
+    {"m": ["K", "D", "GET SBOM: bash, python3-can", "mutual TLS"]},
+    {"r": ["D", "K", "signed SBOMs: bash 5.2.21, python3-can"]},
+    {"n": [["K", "M"], "each consumer verifies the signature and adds the SBOM to its knowledge graph"]}
+   ]},
+   {"title": "Open the graph viewer", "rows": [
+    {"m": ["M", "M", "smg ui", "the Mac's knowledge graph in the browser"]}
+   ]},
+   {"title": "Pause: look at the graph", "rows": [
+    {"m": ["M", "M", "ota-agent → bash, openssl, telematics-agent", "the versions are filled in now"]}
+   ]}
+  ]},
+  {"id": "s4-vulnerable-upgrade", "title": "Phase 4: a vulnerable upgrade", "steps": [
+   {"title": "The supplier rebuilds bash", "rows": [
+    {"m": ["D", "D", "bitbake bash 5.1", "Yocto's cve-check: CVE-2022-3715 unpatched"]}
+   ]},
+   {"title": "Both consumers are offered it", "rows": [
+    {"m": ["M", "D", "GET SBOM: bash", "the regular refresh"]},
+    {"r": ["D", "M", "signed SBOM: bash 5.1 + CVE-2022-3715"]},
+    {"m": ["K", "D", "GET SBOM: bash", "the regular refresh"]},
+    {"r": ["D", "K", "signed SBOM: bash 5.1 + CVE-2022-3715"]},
+    {"n": [["K", "M"], "kept as an OFFER: both still depend on bash 5.2.21 until a person decides"]}
+   ]},
+   {"title": "Kali accepts", "rows": [
+    {"m": ["K", "K", "smg adopt bash", "now depends on bash 5.1, with the CVE on record"]}
+   ]},
+   {"title": "Pause: the Mac rejects, in the viewer", "rows": [
+    {"m": ["M", "M", "Decline, with a reason", "stays on bash 5.2.21; the offered branch leaves the graph"]}
+   ]},
+   {"title": "Two decisions", "rows": [
+    {"n": [["K", "M"], "one offer, two recorded decisions: Kali adopted 5.1, the Mac declined it"]}
+   ]}
+  ]}
+ ]
+}

@@ -83,7 +83,11 @@ to put beside the tmux window:
 
 ```bash
 demo/director diagram            # http://127.0.0.1:8760/, in a third terminal; Ctrl-C stops it
+demo/director diagram --tui      # the same diagram drawn in the terminal, e.g. in a tmux pane
 ```
+
+Requests are blue solid arrows, replies green dashed ones, a refusal is red. Both views read
+the same data, [sequence.json](sequence.json).
 
 It follows the director: the step being run is highlighted and the steps still to come are
 faded. The authority's log is shown live in a corner, and each log word in the diagram (CSR,

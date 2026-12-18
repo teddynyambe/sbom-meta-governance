@@ -21,6 +21,7 @@ The short demonstration (about five minutes; the phases are in demo/stages/short
     demo/director run s2                 one phase by itself
     demo/director vars                   values captured so far (tokens, fingerprints)
     demo/director diagram                a sequence diagram in the browser that follows the short run
+    demo/director diagram --tui          the same diagram in the terminal
 
 Pacing, for `run` (manual or --auto) and `reset`:
     --type-delay 0.005                   seconds between typed characters (default 0.02; 0 = at once)
@@ -916,9 +917,24 @@ def cmd_vars(args, hosts) -> None:
         print(f"  {name:20} {value}")
 
 
+def director_now(hosts) -> dict:
+    """The step the director is on, and the authority's log as the CA-Log pane shows it."""
+    now = json.loads(NOW.read_text()) if NOW.exists() else {}
+    pane = panes(hosts.get("session", "smg-demo")).get("CA-Log")
+    lines = []
+    if pane:
+        text = tmux("capture-pane", "-p", "-J", "-t", pane, "-S", "-300", check=False)
+        lines = [line.rstrip() for line in text.splitlines() if line.startswith("# ")][-200:]
+    return {**now, "log": lines}
+
+
 def cmd_diagram(args, hosts) -> None:
-    """Serve demo/sequence.html on this machine only. The page asks for /now and moves to the
+    """Show the sequence diagram of the short track. In the terminal with --tui (a tmux pane
+    or a window of its own), otherwise serve demo/sequence.html on this machine only. The page asks for /now and moves to the
     step the director is on."""
+    if args.tui:
+        import sequence_tui
+        return sequence_tui.run(json.loads((HERE / "sequence.json").read_text()), lambda: director_now(hosts))
     import http.server
     import webbrowser
 
@@ -926,13 +942,9 @@ def cmd_diagram(args, hosts) -> None:
         def do_GET(self):
             path = self.path.split("?")[0]
             if path == "/now":
-                now = json.loads(NOW.read_text()) if NOW.exists() else {}
-                pane = panes(hosts.get("session", "smg-demo")).get("CA-Log")
-                lines = []
-                if pane:      # the authority's log, as the CA-Log pane shows it, without colour codes
-                    text = tmux("capture-pane", "-p", "-J", "-t", pane, "-S", "-200", check=False)
-                    lines = [l for l in text.splitlines() if l.startswith("# ")][-200:]
-                body, kind = json.dumps({**now, "log": lines}).encode(), "application/json"
+                body, kind = json.dumps(director_now(hosts)).encode(), "application/json"
+            elif path == "/sequence.json":
+                body, kind = (HERE / "sequence.json").read_bytes(), "application/json"
             elif path in ("/", "/sequence.html"):
                 body, kind = (HERE / "sequence.html").read_bytes(), "text/html; charset=utf-8"
             else:
@@ -976,6 +988,7 @@ def main() -> None:
     diagram = sub.add_parser("diagram")
     diagram.add_argument("--port", type=int, default=8760)
     diagram.add_argument("--no-open", action="store_true", help="do not open the browser")
+    diagram.add_argument("--tui", action="store_true", help="draw it in this terminal instead of the browser")
     diagram.set_defaults(func=cmd_diagram)
     connect = sub.add_parser("connect")
     connect.add_argument("--fresh", action="store_true",
