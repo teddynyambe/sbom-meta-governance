@@ -89,9 +89,10 @@ panes:
   Mac: {}
   Daily-Server: {ssh: build-server}
   CA-Log: {ssh: build-server}
-  Diagram: {program: "demo/director diagram --tui --no-log"}
+  SysML Sequence Diagram: {program: "demo/director diagram --tui --no-log"}
 top: [Mac, Daily-Server, CA-Log]
-bottom: Diagram
+bottom: SysML Sequence Diagram
+bottom_height: 54%          # the bottom pane's share of the window; 45% without this line
 ```
 
 A pane with `program:` runs that command; nothing is typed into it. After changing the

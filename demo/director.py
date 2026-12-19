@@ -448,7 +448,7 @@ def cmd_layout(args, hosts) -> None:
     tmux("set-option", "-w", "-t", session, "remain-on-exit", "on")
     tmux("set-option", "-w", "-t", session, "pane-border-status", "top")
     style_borders(session)
-    ids[bottom] = tmux("split-window", "-v", "-l", "45%", "-t", ids[first], "-c", str(Path.home()),
+    ids[bottom] = tmux("split-window", "-v", "-l", str(hosts.get("bottom_height", "45%")), "-t", ids[first], "-c", str(Path.home()),
                        "-P", "-F", "#{pane_id}", start(bottom)).strip()
     previous = first
     for name in top[1:]:

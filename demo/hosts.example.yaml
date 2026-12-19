@@ -18,8 +18,9 @@ bottom: Kali-Demo
 # The short demonstration has two sites, the Mac and Daily-Server, and no Kali-Demo pane. Its
 # wide pane shows the sequence diagram, drawn as the run goes: a pane that runs a program
 # has nothing typed into it. For that layout, replace the Kali-Demo pane above with
-#   Diagram: {program: "demo/director diagram --tui --no-log"}
-# and set   bottom: Diagram
+#   SysML Sequence Diagram: {program: "demo/director diagram --tui --no-log"}
+# and set   bottom: SysML Sequence Diagram
+# bottom_height: 54%     # the bottom pane's share of the window (default 45%)
 
 # Values the stage files use as {{name}}.
 vars:
