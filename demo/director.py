@@ -17,6 +17,7 @@
 
 The short demonstration (about five minutes; the phases are in demo/stages/short/):
     demo/director prepare                off camera: wipe every site and put back what is not shown
+                                         (commands are typed at once; --type-delay 0.02 for the effect)
     demo/director run short              every phase in turn, step by step (--auto: without stopping)
     demo/director run s2                 one phase by itself
     demo/director vars                   values captured so far (tokens, fingerprints)
@@ -1052,7 +1053,8 @@ def main() -> None:
     sub.add_parser("vars").set_defaults(func=cmd_vars)
     sub.add_parser("close").set_defaults(func=cmd_close)
     sub.add_parser("clear").set_defaults(func=cmd_clear)
-    sub.add_parser("prepare").set_defaults(func=cmd_prepare)
+    prepare_command = sub.add_parser("prepare")
+    prepare_command.set_defaults(func=cmd_prepare)
     diagram = sub.add_parser("diagram")
     diagram.add_argument("--port", type=int, default=8760)
     diagram.add_argument("--no-open", action="store_true", help="do not open the browser")
@@ -1072,7 +1074,7 @@ def main() -> None:
     run.add_argument("--auto", action="store_true", help="do not stop between steps")
     run.add_argument("--from", dest="start", type=int, default=1, metavar="N", help="start at step N")
     run.set_defaults(func=cmd_run)
-    for command in (run, reset):          # pacing: the same options with and without --auto
+    for command in (run, reset, prepare_command):          # pacing: the same options with and without --auto
         command.add_argument("--type-delay", type=float, default=None, metavar="SECONDS",
                              help="pause between typed characters (default 0.02, or type_delay in "
                                   "hosts.yaml; 0 types at once)")
@@ -1087,6 +1089,8 @@ def main() -> None:
         hosts = load_hosts()
         global SESSION
         SESSION = hosts.get("session", "smg-demo")
+        if args.command == "prepare" and args.type_delay is None:
+            args.type_delay = 0.0                 # off camera: no typing effect unless asked for
         if getattr(args, "type_delay", None) is None:
             args.type_delay = float(hosts.get("type_delay", 0.02))
         if getattr(args, "hold", None) is None:

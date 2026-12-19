@@ -143,7 +143,8 @@ demo/director vars              # captured values (tokens, the root fingerprint)
 demo/director close             # end the tmux session
 ```
 
-Pacing, for `run` and `reset`:
+Pacing, for `run`, `reset` and `prepare` (`prepare` types each command at once unless
+`--type-delay` is given, since it is off camera):
 
 - `--type-delay 0.005`: seconds between typed characters. `--type-delay 0` puts each command
   in its pane in one piece, with no typing effect.
