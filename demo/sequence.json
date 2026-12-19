@@ -75,11 +75,11 @@
     {"r": ["D", "M", "signed SBOM: bash 5.1 + CVE-2022-3715"]},
     {"m": ["M", "M", "kept as an OFFER", "still depends on bash 5.2.21 until a person decides"]}
    ]},
-   {"title": "Pause: the Mac rejects, in the viewer", "rows": [
-    {"m": ["M", "M", "Decline, with a reason", "the offered branch leaves the graph"]}
+   {"title": "Pause: a person decides, in the graph viewer", "rows": [
+    {"m": ["M", "M", "the offer waits for a decision", "accept or decline; nothing changes until then"]}
    ]},
    {"title": "The decision on record", "rows": [
-    {"m": ["M", "M", "declined bash 5.1", "reason and time recorded; still on bash 5.2.21"]}
+    {"m": ["M", "M", "declined bash 5.1, with a reason", "reason and time recorded; still on bash 5.2.21"]}
    ]}
   ]}
  ]
