@@ -101,7 +101,37 @@ class Stop(Exception):
     pass
 
 
+SESSION = "smg-demo"      # set from hosts.yaml in main()
+_writer = None            # the director's own tmux client, see writer()
+
+
+def writer() -> str:
+    """The name of a writable tmux client of the session. tmux (3.4 and later) refuses
+    send-keys when the client it would act for is read-only, and the window the audience
+    watches is attached read-only. So the director attaches a client of its own, in control
+    mode, which shows nothing and lasts as long as this run, and types through that."""
+    global _writer
+    if _writer is not None and _writer[0].poll() is None:
+        return _writer[1]
+    process = subprocess.Popen(["tmux", "-C", "attach-session", "-t", SESSION, "-f", "ignore-size"],
+                               stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    name = f"client-{process.pid}"
+    for _ in range(30):
+        time.sleep(0.1)
+        listed = subprocess.run(["tmux", "list-clients", "-t", SESSION, "-F", "#{client_name}"],
+                                capture_output=True, text=True).stdout.split()
+        if name in listed:
+            _writer = (process, name)
+            return name
+    process.kill()
+    return ""
+
+
 def tmux(*args: str, check: bool = True) -> str:
+    if args and args[0] == "send-keys":
+        name = writer()
+        if name:
+            args = ("send-keys", "-c", name, *args[1:])
     try:
         done = subprocess.run(["tmux", *args], capture_output=True, text=True, timeout=15)
     except subprocess.TimeoutExpired:
@@ -446,6 +476,7 @@ def cmd_layout(args, hosts) -> None:
     tmux("set-option", "-t", session, "status", "off")
     tmux("set-option", "-t", session, "default-terminal", "screen-256color", check=False)
     tmux("set-option", "-w", "-t", session, "remain-on-exit", "on")
+    tmux("set-option", "-w", "-t", session, "window-size", "manual", check=False)   # clients do not resize it
     tmux("set-option", "-w", "-t", session, "pane-border-status", "top")
     style_borders(session)
     ids[bottom] = tmux("split-window", "-v", "-l", str(hosts.get("bottom_height", "45%")), "-t", ids[first], "-c", str(Path.home()),
@@ -1054,6 +1085,8 @@ def main() -> None:
     args = parser.parse_args()
     try:
         hosts = load_hosts()
+        global SESSION
+        SESSION = hosts.get("session", "smg-demo")
         if getattr(args, "type_delay", None) is None:
             args.type_delay = float(hosts.get("type_delay", 0.02))
         if getattr(args, "hold", None) is None:
