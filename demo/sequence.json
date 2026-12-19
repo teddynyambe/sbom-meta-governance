@@ -4,12 +4,19 @@
   "K": {"name": "Kali-Demo", "type": "telematics supplier", "site": "kali-demo"},
   "M": {"name": "Mac", "type": "fleet integrator", "site": "mac"},
   "D": {"name": "Daily-Server", "type": "platform supplier", "site": "daily-server"},
-  "CA": {"name": "Authority", "type": "certificate authority", "site": ""}
+  "CA": {"name": "Authority", "type": "certificate authority", "site": ""},
+  "GH": {"name": "GitHub", "type": "source repository", "site": "", "temporary": true}
  },
  "phases": [
   {"id": "s1-install", "title": "Phase 1: install", "steps": [
    {"title": "Download and install", "rows": [
-    {"n": [["K", "M", "D"], "git clone + make install: the same program at every site, from GitHub"]}
+    {"n": [["K", "M", "D"], "git clone + make install: the same program at every site, from GitHub"]},
+    {"m": ["D", "GH", "git clone", "sbom-meta-governance"]},
+    {"r": ["GH", "D", "smg source code", "then: make install"]},
+    {"m": ["M", "GH", "git clone", "sbom-meta-governance"]},
+    {"r": ["GH", "M", "smg source code", "the same program"]},
+    {"m": ["K", "GH", "git clone", "sbom-meta-governance"]},
+    {"r": ["GH", "K", "smg source code", "the same program"]}
    ]},
    {"title": "Tell each site what it builds; the daemon starts watching", "rows": [
     {"m": ["D", "D", "Yocto build metadata → knowledge graph", "adapter: yocto"]},

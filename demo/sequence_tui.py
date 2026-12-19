@@ -59,14 +59,22 @@ def build(data: dict, width: int):
     step's elements [{kind, line, lo, hi, right, chips}], the log chips
     [(row, x, word, site, nth)] and the lifeline positions."""
     xs = positions(width)
+    xs["GH"] = xs["CA"]               # GitHub has the fourth lane until its last message
+    flat = [step for phase in data["phases"] for step in phase["steps"]]
+    uses = lambda step, key: any(key in (row.get("m") or row.get("r") or [])[:2] for row in step["rows"])
+    github_last = max([i for i, step in enumerate(flat) if uses(step, "GH")], default=-1)
+    authority_first = min([i for i, step in enumerate(flat) if uses(step, "CA")], default=0)
     sites = {key: life["site"] for key, life in data["lifelines"].items()}
     canvas, steps, elements, chips, counted = Canvas(width), [], [], [], {}
     chip_x = xs["CA"] + 2
     edge = width - 1                  # a label row has no log words, so a label may run to the edge
 
     def lifelines(r: int) -> None:
-        for key in ORDER:
+        step = canvas.group[r][0]
+        for key in ORDER[:3]:
             canvas.put(r, xs[key], "│", "life")
+        if step <= github_last or step >= authority_first:      # between the two the lane is empty
+            canvas.put(r, xs["CA"], "│", "life")
 
     for phase in data["phases"]:
         r = canvas.row(len(steps), FRAME)
@@ -114,11 +122,15 @@ def build(data: dict, width: int):
                         chips.append((line, x, word, site if word in BY_SITE else "", counted[key]))
                         x += len(word) + 1
                 mine.append(made)
-            lifelines(canvas.row(number, SPACER))
+            r = canvas.row(number, SPACER)
+            lifelines(r)
+            if number == github_last:                           # the end of GitHub's lifeline
+                canvas.put(r, xs["GH"], "╳", "life")
             elements.append(mine)
             steps.append((f"{phase['id']}/{index + 1}",
                           f"{phase['title']} · {index + 1}/{len(phase['steps'])} {step['title']}"))
         lifelines(canvas.row(len(steps) - 1, SPACER))
+    xs["github_last"], xs["authority_first"] = github_last, authority_first
     return canvas, steps, elements, chips, xs
 
 
@@ -228,7 +240,9 @@ def _main(screen, data: dict, now) -> None:
         put(screen, 0, 0, head[: width - 1], curses.A_BOLD)
         if len(head) + len(keys) < width:
             put(screen, 0, width - len(keys) - 1, keys, curses.A_DIM)
-        for key in ORDER:
+        github = not everything and current <= xs["github_last"]      # whose lane the fourth one is now
+        empty = not everything and not github and current < xs["authority_first"]   # no authority yet
+        for key in ORDER[:3] + (("GH",) if github else () if empty else ("CA",)):
             life = data["lifelines"][key]
             for r, text, attr in ((1, f" {life['name']} ", curses.A_BOLD | curses.A_REVERSE),
                                   (2, life["type"][:26], curses.A_DIM)):
