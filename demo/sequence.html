@@ -260,8 +260,8 @@ async function poll() {
 }
 fetch("sequence.json", {cache: "no-store"}).then(r => r.json()).then(data => {
   LIFE = data.lifelines; PHASES = data.phases;
-  ["K", "M", "D", "CA"].forEach((key, i) => LIFE[key].x = [95, 335, 575, 835][i]);   // lifeline positions
   for (const key in LIFE) if (LIFE[key].temporary) delete LIFE[key];     // drawn by the terminal view only
+  Object.keys(LIFE).forEach((key, i, all) => LIFE[key].x = 105 + i * 730 / Math.max(all.length - 1, 1));   // lifeline positions
   for (const phase of PHASES) for (const step of phase.steps)
     step.rows = step.rows.filter(row => row.n || ((row.m || row.r)[0] in LIFE && (row.m || row.r)[1] in LIFE));
   draw();

@@ -80,6 +80,7 @@ import json
 import os
 import re
 import select
+import shlex
 import subprocess
 import sys
 import termios
@@ -331,10 +332,18 @@ def shell_setup(name: str) -> str:
 
 # ---------------------------------------------------------------- commands
 
+def program(conf: dict | None) -> str:
+    """A pane may run a program, not a shell: `Diagram: {program: "demo/director diagram --tui"}`.
+    Nothing is typed into such a pane; the path is relative to the repository."""
+    return (conf or {}).get("program", "")
+
+
 def pane_command(conf: dict | None) -> str:
     """The command a pane runs: a plain bash here, or one on the pane's host over ssh. The
     keep-alive options make ssh give up on a dead connection within a minute, so a pane whose
     connection was lost ends (and can be reconnected) instead of sitting frozen."""
+    if program(conf):
+        return f"cd {shlex.quote(str(HERE.parent))} && exec {program(conf)}"
     ssh = (conf or {}).get("ssh")
     shell = "bash --norc --noprofile"
     if ssh:
@@ -376,6 +385,9 @@ def reconnect(hosts: dict, found: dict, values: dict, fresh: bool = False) -> bo
             continue
         tmux("respawn-pane", "-k", "-t", pane, pane_command(conf))
         time.sleep(1.0)
+        if program(conf):
+            print(f"  restarted    pane {name}")
+            continue
         tmux("send-keys", "-t", pane, "-l", "--", shell_setup(name))
         tmux("send-keys", "-t", pane, "Enter")
         if wait_prompt(name, pane, 25) is None:
@@ -451,10 +463,11 @@ def cmd_layout(args, hosts) -> None:
         tmux("set-option", "-p", "-t", pane, "@color", (conf[name] or {}).get("color") or COLORS[number % len(COLORS)])
     time.sleep(1.0)
     failed = []
-    for name, pane in ids.items():
+    shells = {name: pane for name, pane in ids.items() if not program(conf[name])}
+    for name, pane in shells.items():
         tmux("send-keys", "-t", pane, "-l", "--", shell_setup(name))
         tmux("send-keys", "-t", pane, "Enter")
-    for name, pane in ids.items():
+    for name, pane in shells.items():
         ok = wait_prompt(name, pane, 25) is not None
         print(f"  {'ready ' if ok else 'FAILED'}  {name}")
         if not ok:
@@ -478,6 +491,9 @@ def cmd_check(args, hosts) -> None:
         if name not in found:
             print(f"  MISSING  {name}")
             bad += 1
+            continue
+        if program(hosts["panes"][name]):
+            print(f"  program   {name}")
             continue
         status = prompt_state(name, screen(found[name]))
         print(f"  {'ready  ' if status is not None else 'BUSY   '}  {name}" +
@@ -553,6 +569,11 @@ def run_step(step: dict, found: dict, values: dict, args) -> None:
     if "say" in step or "pause" in step or "note" in step:
         return
     group = members(step)
+    if step.get("skip_missing_panes"):
+        group = [member for member in group if member["pane"] in found]
+        if not group:
+            print("      skipped: this layout has no such pane")
+            return
     for member in group:
         if member["pane"] not in found:
             raise Stop(f"There is no pane named '{member['pane']}'.")
@@ -672,6 +693,8 @@ def run_stage(path: Path, found: dict, values: dict, args, start: int = 1, auto:
     where they were before the stage."""
     stage = yaml.safe_load(path.read_text())
     steps = stage.get("undo" if undo else "steps") or []
+    if stage.get("skip_missing_panes"):
+        steps = [{**step, "skip_missing_panes": True} for step in steps]
     title = ("Undo of " if undo else "") + stage.get("title", path.stem)
     stage = {**stage, "title": title}
     print(f"\n{title}   ({len(steps)} steps, {'automatic' if auto else 'manual'})\n")
@@ -947,7 +970,8 @@ def cmd_diagram(args, hosts) -> None:
     step the director is on."""
     if args.tui:
         import sequence_tui
-        return sequence_tui.run(json.loads((HERE / "sequence.json").read_text()), lambda: director_now(hosts))
+        return sequence_tui.run(json.loads((HERE / "sequence.json").read_text()), lambda: director_now(hosts),
+                                show_log=not args.no_log)
     import http.server
     import webbrowser
 
@@ -1002,6 +1026,7 @@ def main() -> None:
     diagram.add_argument("--port", type=int, default=8760)
     diagram.add_argument("--no-open", action="store_true", help="do not open the browser")
     diagram.add_argument("--tui", action="store_true", help="draw it in this terminal instead of the browser")
+    diagram.add_argument("--no-log", action="store_true", help="with --tui: start without the authority's log")
     diagram.set_defaults(func=cmd_diagram)
     connect = sub.add_parser("connect")
     connect.add_argument("--fresh", action="store_true",

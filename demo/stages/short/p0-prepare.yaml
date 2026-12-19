@@ -1,10 +1,10 @@
 title: "Prepare (off camera): wipe every site and put back what the short demonstration does not show"
 confirm: |
-  This removes, on the Mac, Daily-Server and Kali-Demo: the smg service, its configuration,
+  This removes, on the Mac and Daily-Server: the smg service, its configuration,
   each site's identity and knowledge graph, and the checkouts in the home directory. On
   Daily-Server it also removes the certificate authority and its root key. It then puts back
-  what is not shown on camera: the Yocto build at bash 5.2.21, the demo applications built
-  and installed on the Mac and Kali, the Mac's SSH tunnels, and the authority's log pane.
+  what is not shown on camera: the Yocto build at bash 5.2.21, the demo application built
+  and installed on the Mac, the Mac's SSH tunnels, and the authority's log pane.
 steps:
   - desc: "Stop anything still running in the CA-Log pane (twice: the first ends the log being followed, the second the loop that waits for it)"
     pane: CA-Log
@@ -12,7 +12,6 @@ steps:
   - desc: "Stop and remove the smg service on every site"
     together:
       - {pane: Mac, run: "launchctl bootout gui/$(id -u)/edu.colostate.systemscyber.smg 2>/dev/null; rm -f ~/Library/LaunchAgents/edu.colostate.systemscyber.smg.plist; echo service removed", expect: "service removed"}
-      - {pane: Kali-Demo, run: "systemctl --user disable --now smg 2>/dev/null; rm -f ~/.config/systemd/user/smg.service; systemctl --user daemon-reload; echo service removed", expect: "service removed"}
       - {pane: Daily-Server, run: "systemctl --user disable --now smg 2>/dev/null; rm -f ~/.config/systemd/user/smg.service; systemctl --user daemon-reload; echo service removed", expect: "service removed"}
   - desc: "Daily-Server: remove the certificate authority and its root key (the image is kept, so it starts quickly on camera)"
     pane: Daily-Server
@@ -22,17 +21,15 @@ steps:
   - desc: "Remove configuration, identity, knowledge graph, installed applications and checkouts"
     together:
       - {pane: Mac, run: "cd ~ && rm -rf ~/.config/smg ~/.local/share/smg ~/.local/bin/ota-agent ~/.local/share/ota-agent ~/sbom-meta-governance ~/sbom-governance-demo-build; clear"}
-      - {pane: Kali-Demo, run: "cd ~ && rm -rf ~/.config/smg ~/.local/share/smg ~/.local/bin/telematics-agent ~/.local/lib/libj1939dec.so ~/.local/share/telematics-agent ~/.local/share/libj1939dec ~/sbom-meta-governance ~/sbom-governance-demo-build; clear"}
       - {pane: Daily-Server, run: "cd ~ && rm -rf ~/.config/smg ~/.local/share/smg; export SMG_CA_TZ=$(timedatectl show -p Timezone --value 2>/dev/null || echo UTC); clear"}
   - desc: "Daily-Server: the Yocto build back at its baseline, bash 5.2.21 (a clean rebuild, restored from the build cache). The build uses a layer in the checkout, so the checkout is removed only afterwards"
     pane: Daily-Server
     run: "[ -d ~/sbom-meta-governance ] || git clone -q {{repo}}/sbom-meta-governance.git ~/sbom-meta-governance; (cd ~/uthp-dev/Yocto && source oe-init-build-env build >/dev/null && sed -i '/PREFERRED_VERSION_bash/d' conf/local.conf && bitbake -c clean bash >/dev/null 2>&1 && bitbake bash 2>&1 | grep 'Tasks Summary') && rm -rf ~/sbom-meta-governance"
     expect: "all succeeded|didn't need to be rerun"
     timeout: 2400
-  - desc: "Mac and Kali: the build environments. Clone the demo applications, build and install them"
+  - desc: "Mac: the build environment. Clone the demo application, build and install it"
     together:
       - {pane: Mac, run: "git clone -q {{repo}}/sbom-governance-demo-build.git ~/sbom-governance-demo-build && (cd ~/sbom-governance-demo-build/ota-agent && make >/dev/null 2>&1 && make install >/dev/null 2>&1); ~/.local/bin/ota-agent --version", expect: "ota-agent 1\\.0\\.0", timeout: 300}
-      - {pane: Kali-Demo, run: "git clone -q {{repo}}/sbom-governance-demo-build.git ~/sbom-governance-demo-build && (cd ~/sbom-governance-demo-build/telematics && make >/dev/null 2>&1 && make install >/dev/null 2>&1); ~/.local/bin/telematics-agent --version", expect: "telematics-agent 0\\.1\\.0", timeout: 600}
   - desc: "Mac: the SSH tunnels to Daily-Server are open (federation 8453, authority 8455)"
     pane: Mac
     run: "(nc -z -w 3 localhost 8453 2>/dev/null || {{mac_tunnel}}); nc -z -w 3 localhost 8455 && echo tunnels open"
@@ -42,6 +39,6 @@ steps:
     pane: CA-Log
     run: "clear; (trap exit INT; while true; do docker logs -f --tail 20 ca-ca-1 2>/dev/null; sleep 1; done)"
     background: true
-  - desc: "Clear the three site panes"
-    panes: [Mac, Daily-Server, Kali-Demo]
+  - desc: "Clear the site panes"
+    panes: [Mac, Daily-Server]
     run: "cd ~ && clear"

@@ -6,3 +6,4 @@ dist/
 .pytest_cache/
 .DS_Store
 .now.json
+hosts.three-site.yaml

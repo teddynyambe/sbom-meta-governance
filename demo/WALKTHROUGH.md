@@ -118,10 +118,12 @@ one is answered by a signed SBOM.
 
 ## The short track: a five-minute presentation
 
-Four phases, about 3 min 45 s of commands, for presenting live. This section is a script:
-for every step it gives the command, what each part of the command does, what to point at,
-and words to say while it runs. The nine full stages further down cover the same ground in
-more detail, and more besides.
+Four phases, 15 steps, about three and a half minutes of commands, for presenting live. The
+short track has two sites only: the Mac (fleet integrator, the consumer) and Daily-Server
+(platform supplier, the producer, and host of the certificate authority). Kali-Demo takes no
+part in it. This section is a script: for every step it gives the command, what each part of
+the command does, what to point at, and words to say while it runs. The nine full stages
+further down cover the same ground in more detail, and more besides, with all three sites.
 
 The words under **Say** are a suggestion at speaking pace. They fit the time the step is on
 screen.
@@ -131,7 +133,7 @@ screen.
 | When | Command | What it does |
 |---|---|---|
 | Once, days before | `demo/director layout` | Creates the four panes and checks that each site answers. |
-| About 3 minutes before | `demo/director prepare` | Wipes smg from all three sites, removes the authority, puts the Yocto build back at bash 5.2.21, builds and installs the two demo applications, opens the Mac's SSH tunnels, and leaves the CA-Log pane waiting. Takes about 2 minutes. Type `yes` when asked. |
+| About 3 minutes before | `demo/director prepare` | Wipes smg from both sites, removes the authority, puts the Yocto build back at bash 5.2.21, builds and installs the demo application on the Mac, opens the Mac's SSH tunnels, and leaves the CA-Log pane waiting. Takes about 2 minutes. Type `yes` when asked. |
 | If a pane shows "Pane is dead" | `demo/director connect` | Reconnects panes and tunnels after a break. |
 | To present | `demo/director run short` | Runs the four phases in order. Enter runs the next step. |
 | To present hands-free | `demo/director run short --auto` | Does not wait for Enter. It still stops at the two browser pauses. |
@@ -139,32 +141,42 @@ screen.
 The window the audience sees is `tmux attach -r -t smg-demo`. Keep the director's own window
 on your screen: it prints, in green, what the next step is for.
 
+The top row of the window has three panes: Mac, Daily-Server and CA-Log. The wide pane below
+them shows a sequence diagram that draws itself as the run goes (`demo/hosts.example.yaml`
+shows how to set this pane up). Its lanes are Mac, Daily-Server and Authority. During the
+download step the last lane is GitHub. A step's heading appears when the director reaches
+that step. Each arrow travels from the sender's lane to the receiver's when its command
+runs. Arrows to and from the authority move when the matching line appears in the
+authority's log. Nothing is typed into this pane.
+
 **What is already in place when you start, and why it is not shown:** the Yocto build
-environment on Daily-Server (it takes hours to download and build), and the two demo
-applications on the Mac and Kali, built and installed. smg itself is not installed anywhere,
-and no authority exists.
+environment on Daily-Server (it takes hours to download and build), and the demo application
+on the Mac, built and installed. smg itself is not installed anywhere, and no authority
+exists.
 
 | Phase | Steps | Commands take | Your time on top |
 |---|---|---|---|
 | 1. Install | 3 | about 55 s | none |
 | 2. Trust | 5 | about 80 s | none |
 | 3. Federation | 2 and a pause | about 10 s | about 30 s in the viewer |
-| 4. A vulnerable upgrade | 4 and a pause | about 85 s | about 40 s in the viewer |
+| 4. A vulnerable upgrade | 3 and a pause | about 80 s | about 40 s in the viewer |
+
+That is 15 steps in all (3 + 5 + 3 + 4), counting the two pauses.
 
 **Opening, before the first Enter (15 seconds).**
 
-> **Say:** "Three organisations build the software of one truck. Daily-Server is the platform
-> supplier: it builds the operating system with Yocto. Kali is the telematics supplier. My
-> Mac is the fleet integrator. Each depends on what the others build. Today an SBOM is a file
-> one of them exports and emails. I will show them keeping SBOMs current, and exchanging
-> them, with no export and no email."
+> **Say:** "Two organisations build the software of one truck. Daily-Server is the platform
+> supplier: it builds the operating system with Yocto. My Mac is the fleet integrator: it
+> builds the update agent, and that depends on what the supplier builds. Today an SBOM is a
+> file the supplier exports and emails. I will show the two keeping SBOMs current, and
+> exchanging them, with no export and no email."
 
 ### Phase 1: install (`demo/director run s1`)
 
 **Point:** the same utility is installed at every organisation, and each is told only what
 it builds.
 
-**Step 1. Download and install, on all three panes.**
+**Step 1. Download and install, on both site panes.**
 
 ```bash
 git clone -q https://github.com/teddynyambe/sbom-meta-governance.git && cd sbom-meta-governance \
@@ -178,9 +190,10 @@ git clone -q https://github.com/teddynyambe/sbom-meta-governance.git && cd sbom-
 | `make ui` (the `ui` after `install`) | Adds the graph viewer, a plug-in from a second repository. |
 | `export PATH=...` | Lets this shell find `smg` without typing its full path. |
 
-Look at: all three panes end with `Graph viewer installed`.
+Look at: both panes end with `Graph viewer installed`. In the diagram, the last lane is
+GitHub for this step: a `git clone` arrow leaves each site and the source code comes back.
 
-> **Say:** "The same command on all three sites. It downloads the utility from GitHub and
+> **Say:** "The same command on both sites. It downloads the utility from GitHub and
 > installs one program, smg. There is no server edition and no central database: every
 > organisation runs the same thing."
 
@@ -190,16 +203,12 @@ ending in `smg service install`.
 ```bash
 # Daily-Server (platform supplier)
 smg init --site daily-server --san daily-server.research.colostate.edu --name yocto \
-    --adapter yocto --build-dir ~/uthp-dev/Yocto/build --machine uthp --image core-image-uthp
-# Kali-Demo (telematics supplier): three adapters, chained
-smg init --site kali-demo --san kali-demo.colostate.edu --name telematics \
-    --adapter manifest --manifest .../libj1939dec/sbom-manifest.yaml \
-    --adapter manifest --manifest .../telematics-agent/sbom-manifest.yaml \
-    --adapter python-requirements --param dir=.../telematics-agent
+    --adapter yocto --build-dir ~/uthp-dev/Yocto/build --machine uthp --image core-image-uthp \
+    >/dev/null && smg service install
 # Mac (fleet integrator)
-smg init --site mac --name ota-agent --adapter manifest --manifest .../ota-agent/sbom-manifest.yaml
-# then, on each
-smg service install
+smg init --site mac --name ota-agent --adapter manifest \
+    --manifest ~/sbom-governance-demo-build/ota-agent/sbom-manifest.two-site.yaml \
+    >/dev/null && smg service install
 ```
 
 | Part | What it does |
@@ -208,35 +217,34 @@ smg service install
 | `--site` | The site's name. Other sites, and the authority, know it by this name. |
 | `--san` | The host name other sites reach this site by. The Mac has none: it only asks, nobody connects to it. |
 | `--name` | A name for the build environment being watched. |
-| `--adapter` | How to read one kind of build. `yocto` reads a Yocto build directory; `manifest` reads a small `sbom-manifest.yaml` kept beside a project's code; `python-requirements` reads pinned Python packages. Given several times, the adapters are chained and reported as one build. |
+| `--adapter` | How to read one kind of build. `yocto` reads a Yocto build directory; `manifest` reads a small manifest file kept beside a project's code. |
 | `--build-dir`, `--machine`, `--image` | Where the Yocto build is, and which machine and image in it to read. |
+| `--manifest` | The manifest file to read. `sbom-manifest.two-site.yaml` is the OTA agent's manifest for a run with two sites: it names two dependencies, bash and openssl, both built at Daily-Server. |
 | `>/dev/null` | Hides `smg init`'s output, to keep the screen clear. |
 | `smg service install` | Registers the daemon with the operating system (launchd on the Mac, systemd on Linux) and starts it. From here the **watcher** looks at the build every 5 seconds. |
 
 > **Say:** "Now each site is told what it builds. This is the adapter configuration, and it is
-> the watcher's instructions. Daily-Server gets the Yocto adapter. Kali builds a C library and
-> a Python agent, so it chains three adapters. The Mac reads one manifest. Then a background
-> service starts. From this moment nobody runs an SBOM export again: the watcher notices each
-> build by itself."
+> the watcher's instructions. Daily-Server gets the Yocto adapter. The Mac reads one
+> manifest, kept beside the update agent's code. Then a background service starts. From this
+> moment nobody runs an SBOM export again: the watcher notices each build by itself."
 
 **Step 3. What each watcher found.**
 
 ```bash
 smg show ota-agent           # Mac
 smg show bash                # Daily-Server
-smg show telematics-agent    # Kali-Demo
 ```
 
 `smg show <component>` prints what the site's knowledge graph holds about one component: its
 version, where it was built and installed, and its dependencies.
 
 Look at: Daily-Server has bash **5.2.21**, read from the Yocto build. On the Mac, `ota-agent`
-depends on `bash`, `openssl` and `telematics-agent`, and those three have **no version**.
+depends on `bash` and `openssl`, and those two have **no version**.
 
 > **Say:** "Seconds later each site has a knowledge graph of its own build. Look at the Mac.
-> Its update agent depends on bash and openssl, which Daily-Server builds, and on the
-> telematics agent, which Kali builds. The versions are blank. The Mac cannot know them, and
-> it has nobody it trusts to ask. That is the next phase."
+> Its update agent depends on bash and openssl, which Daily-Server builds. The versions are
+> blank. The Mac cannot know them: nobody has been asked, and it has nobody it trusts to
+> ask. That is the next phase."
 
 ### Phase 2: trust (`demo/director run s2`)
 
@@ -244,7 +252,8 @@ depends on `bash`, `openssl` and `telematics-agent`, and those three have **no v
 enough to join: a site needs a one-time token.
 
 Watch the CA-Log pane during this phase. Each line is `# time KEYWORD what happened`, with
-the keyword in colour.
+the keyword in colour. The diagram below follows the same log: an arrow to or from the
+Authority lane moves when its line appears.
 
 **Step 1. Start the authority and print its fingerprint** (Daily-Server).
 
@@ -260,7 +269,7 @@ docker compose -f ca/docker-compose.yml exec ca smg ca root
 | `exec ca smg ca root` | Runs `smg ca root` inside the container. It prints the root certificate's **fingerprint**: 64 hexadecimal characters. |
 
 Look at: the fingerprint in the Daily-Server pane, and the same value on the `ROOT` line in
-CA-Log.
+CA-Log. The CA-Log pane was blank until now.
 
 > **Say:** "Daily-Server also hosts the certificate authority. It holds the root key and will
 > vouch for each site. This long number is the fingerprint of its root certificate. I give it
@@ -270,7 +279,7 @@ CA-Log.
 **Step 2. One-time tokens** (Daily-Server).
 
 ```bash
-for site in daily-server kali-demo mac; do
+for site in daily-server mac; do
   docker compose -f ca/docker-compose.yml exec ca smg ca token $site | head -2
 done
 ```
@@ -279,42 +288,48 @@ done
 that works once, within 24 hours, for that name only. The authority keeps only a hash of it.
 `head -2` shows just the token.
 
-Look at: three tokens in the pane, and three yellow `TOKEN` lines in CA-Log.
+Look at: two tokens in the pane, and two yellow `TOKEN` lines in CA-Log.
 
-> **Say:** "The operator admits three organisations by creating a one-time token for each.
+> **Say:** "The operator admits two organisations by creating a one-time token for each.
 > One use, 24 hours, tied to that site's name."
 
-**Step 3. A join without a valid token** (Kali-Demo). The step stays on screen for 8 seconds.
+**Step 3. A join without a valid token** (Mac). The step stays on screen for 8 seconds.
 
 ```bash
-smg ca join https://<authority>:8455 --token not-a-real-token --fingerprint <fingerprint>
+smg ca join <authority address> --token not-a-real-token --fingerprint <fingerprint>
 ```
 
 | Part | What it does |
 |---|---|
-| `smg ca join <address>` | Asks the authority at that address for a certificate. |
+| `smg ca join <address>` | Asks the authority at that address for a certificate. The address is `ca_url_local` in `demo/hosts.yaml` (`https://localhost:8455` in the example file): the Mac reaches the authority through its SSH tunnel. |
 | `--fingerprint` | The value the site was given. smg fetches the root certificate and stops if its fingerprint differs. |
 | `--token` | The one-time token. Here it is made up. |
 
-Look at: Kali's pane says the authority **refused**. CA-Log shows `CONNECTED`, a yellow
-`CSR kali-demo`, then a red `REFUSED kali-demo: no valid enrolment token`.
+Look at: the Mac's pane says the authority **refused**. CA-Log shows `CONNECTED`, a yellow
+`CSR mac`, then a red `REFUSED mac: no valid enrolment token`. In the diagram, point at the
+red dashed arrow from Authority back to Mac, labelled "403 refused".
 
-> **Say:** "First, what happens without a valid token. Kali knows the authority's address and
-> has the right fingerprint, but it invents the token. Watch the log on the right: connected,
-> a signing request arrives, and in red, refused. Knowing where the authority is does not
+> **Say:** "First, what happens without a valid token. The Mac knows the authority's address
+> and has the right fingerprint, but it invents the token. Watch the log on the right:
+> connected, a signing request arrives, and in red, refused. The diagram shows the same: the
+> request goes over, and a red refusal comes back. Knowing where the authority is does not
 > let you in."
 
-**Step 4. Three sites join at the same time.**
+**Step 4. Two sites join at the same time.**
 
 ```bash
-smg ca join https://<authority>:8455 --token <its token> --fingerprint <fingerprint> \
-    --san <its host name> --organization "Colorado State University" --country US
+# Daily-Server
+smg ca join <authority address> --token <its token> --fingerprint <fingerprint> \
+    --san daily-server.research.colostate.edu --organization "Colorado State University" --country US
+# Mac
+smg ca join <authority address> --token <its token> --fingerprint <fingerprint> \
+    --organization "Colorado State University" --country US
 ```
 
 | Part | What it does |
 |---|---|
 | `--token` | This site's real token. |
-| `--san` | The host name to put in the certificate. |
+| `--san` | The host name to put in the certificate. The Mac gives none. |
 | `--organization`, `--country` | The subject of the certificate: who the site says it is. |
 
 What happens inside the one command: the site checks the fingerprint, makes a **certificate
@@ -324,16 +339,17 @@ the site to its **directory**. The site installs the certificate. The private ke
 leaves the site.
 
 Look at: each pane ends with a certificate "issued by the authority". CA-Log shows, per site,
-yellow `CSR`, green `ISSUED` and green `JOINED`.
+a yellow `CSR`, a green `ISSUED`, and a green `JOINED` when the site first reads the directory.
 
-> **Say:** "Now with their real tokens, all three at once. Each site checks the fingerprint,
+> **Say:** "Now with their real tokens, both at once. Each site checks the fingerprint,
 > sends a signing request, and gets back a certificate signed by the root. Its private key
-> never leaves it. In the log: request, issued, joined, three times."
+> never leaves it. In the log: request, issued, twice."
 
-**Step 5. Peers come from the directory** (all three panes).
+**Step 5. The peer comes from the directory** (both site panes).
 
 ```bash
-smg ca sync >/dev/null; smg ca status
+smg ca sync >/dev/null; smg ca status                                                     # Daily-Server
+smg ca sync >/dev/null; smg peer set daily-server --url <tunnel address> >/dev/null; smg ca status   # Mac
 ```
 
 | Part | What it does |
@@ -342,17 +358,18 @@ smg ca sync >/dev/null; smg ca status
 | `smg ca status` | Shows the authority, this site's certificate and its **standing** (`VALID`), and its peers. |
 | `smg peer set daily-server --url ...` (Mac only) | The campus network drops the Mac's TLS connections to Daily-Server, so the Mac reaches it through an SSH tunnel. This overrides the address only; the certificate still comes from the directory. No need to mention it. |
 
-Look at: `VALID`, and the other two sites listed as peers.
+Look at: `VALID`, and the other site listed as a peer: `daily-server` on the Mac, `mac` on
+Daily-Server. CA-Log shows a cyan `DIRECTORY` line each time a site reads the directory again.
 
-> **Say:** "Each site now lists the other two as peers. Nobody copied a file between them:
-> the list comes from the authority's directory. From now on they talk over mutual TLS, where
+> **Say:** "Each site now lists the other as its peer. Nobody copied a file between them:
+> the peer comes from the authority's directory. From now on they talk over mutual TLS, where
 > both ends prove who they are."
 
 ### Phase 3: federation (`demo/director run s3`)
 
 **Point:** once sites trust each other, signed SBOMs move without anyone asking.
 
-**Step 1. What arrived** (Mac and Kali-Demo).
+**Step 1. What arrived** (Mac).
 
 ```bash
 smg federate status
@@ -361,13 +378,16 @@ smg federate status
 Lists every component this site gets from another site: who builds it, the version in use
 here, the version the supplier builds now, and whether the copy is `fresh`.
 
-Look at: on the Mac, `bash`, `openssl` and `telematics-agent` are `fresh`, each with a
-version. These were blank in phase 1.
+Look at: on the Mac, `bash` and `openssl` are `fresh`, each with a version. These were blank
+in phase 1. In the diagram, point at the pair of arrows between Mac and Daily-Server: the
+blue request going over, and the green dashed reply carrying the signed SBOMs back. No arrow
+touches the Authority lane.
 
-> **Say:** "I typed nothing between the last step and this one. As soon as each daemon had a
-> peer, it asked for the components its own build depends on. Every answer is an SBOM signed
-> by the site that built it, and the signature is checked. The blanks are filled: bash and
-> openssl from the platform supplier, the telematics agent from Kali."
+> **Say:** "I typed nothing between the last step and this one. As soon as the Mac's daemon
+> had a peer, it asked for the components its own build depends on. The answer is an SBOM
+> for each, signed by the site that built it, and the signature is checked. You can see the
+> request and the reply in the diagram, and the authority takes no part. The blanks are
+> filled: bash and openssl, from the platform supplier."
 
 **Step 2. The graph viewer** (Mac).
 
@@ -378,13 +398,13 @@ smg ui
 Opens the site's graph viewer in the browser. The page is served by the Mac's own daemon and
 draws the Mac's knowledge graph.
 
-**Pause: in the browser.** Search for `ota-agent`. Solid edges lead to bash and openssl
-(built at Daily-Server), to telematics-agent (built at Kali), and on to libj1939dec. Press
-Enter in the director's window to continue.
+**Pause: in the browser.** Search for `ota-agent`. Solid edges lead to bash and openssl,
+built at Daily-Server, each with the version its signed SBOM reported. Press Enter in the
+director's window to continue.
 
-> **Say:** "This is the Mac's knowledge graph. Here is the update agent I build. These edges
-> cross into two other organisations, and every fact records where it came from. This is one
-> site's view. Each of the others has its own."
+> **Say:** "This is the Mac's knowledge graph. Here is the update agent I build. These two
+> edges cross into another organisation, and every fact records where it came from. This is
+> one site's view. The supplier has its own."
 
 ### Phase 4: a vulnerable upgrade (`demo/director run s4`)
 
@@ -412,8 +432,8 @@ Look at: a bitbake warning naming **CVE-2022-3715**, then `all succeeded`.
 > check warns that this release has an unpatched vulnerability, CVE-2022-3715, a real one,
 > rated high. Today that warning stays in the supplier's build log."
 
-**Step 2. Both consumers are offered it** (Mac and Kali-Demo). The step retries until the
-offer arrives, usually within half a minute.
+**Step 2. The Mac is offered it** (Mac). The step retries until the offer arrives, usually
+within half a minute.
 
 ```bash
 smg offers
@@ -423,23 +443,12 @@ Lists what suppliers now build that differs from what this site uses, with any v
 the supplier's build reported.
 
 Look at: `daily-server now builds bash 5.1; in use here: 5.2.21 (not adopted). Reported:
-CVE-2022-3715 (high 7.8)`.
+CVE-2022-3715 (high 7.8)`. In the diagram, the Mac's regular request goes to Daily-Server
+and the reply comes back with bash 5.1 and the vulnerability. The Mac keeps it as an offer.
 
-> **Say:** "The supplier's watcher saw the build. Within seconds both consumers know, and
-> the vulnerability travelled with the news. But read the line: in use here, 5.2.21. Nothing
-> changed on either site. This is an offer, and a person decides."
-
-**Step 3. Kali adopts on the command line.**
-
-```bash
-smg adopt bash && smg show bash
-```
-
-`smg adopt bash` records this site's decision to take the offered version. Only now does
-Kali's component depend on bash 5.1. `smg show bash` confirms: `in use 5.1`.
-
-> **Say:** "Kali accepts. One command, and only now does its software depend on 5.1. It is
-> Kali's decision, made knowing about the vulnerability, and it is recorded."
+> **Say:** "The supplier's watcher saw the build. Within seconds the consumer knows, and the
+> vulnerability travelled with the news. But read the line: in use here, 5.2.21. Nothing
+> changed on the Mac. This is an offer, and a person decides."
 
 **Pause: the Mac decides in the graph viewer.** Search for `bash`. A dashed edge leads to a
 hollow node, bash 5.1 (offered), joined to a red diamond, CVE-2022-3715 high 7.8. In the
@@ -453,19 +462,19 @@ the last step fails.
 > vulnerability. My update agent runs bash scripts during every install, so I decline, and I
 > say why. The branch I refused leaves my graph. The decision stays on record."
 
-**Step 4. Two sites, two decisions.**
+**Step 3. The decision is on record** (Mac). The step stays on screen for 8 seconds.
 
 ```bash
-smg offers && smg show bash     # Mac
-smg show bash                   # Kali-Demo
+smg offers && smg show bash
 ```
 
-Look at: on the Mac the offer is marked `declined` with the time and reason, and bash is
-still `in use 5.2.21`. On Kali, `in use 5.1`.
+Look at: the offer is marked `declined` with the time and reason, and bash is still
+`in use 5.2.21`.
 
-> **Say:** "One offer, two organisations, two different decisions, both on record with who,
-> when and why. That is the human in the loop: the system moves the evidence, and people
-> make the decision."
+> **Say:** "The decision is on record, with who, when and why, and the Mac still runs on
+> bash 5.2.21. The supplier's change reached the consumer as an offer, with the vulnerability
+> attached, never as a silent upgrade. That is the human in the loop: the system moves the
+> evidence, and a person makes the decision."
 
 **Closing (10 seconds).**
 

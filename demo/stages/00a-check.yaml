@@ -1,4 +1,6 @@
 title: "Stage 0a: preflight - every site can be reached and has what the installation needs"
+# A layout need not have every pane (the short demonstration has no Kali-Demo pane).
+skip_missing_panes: true
 steps:
   - desc: "Every site has git, Python and make (nothing is changed on any site)"
     panes: [Mac, Daily-Server, Kali-Demo]

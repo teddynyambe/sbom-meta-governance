@@ -15,6 +15,12 @@ panes:
 top: [Mac, Daily-Server, CA-Log]
 bottom: Kali-Demo
 
+# The short demonstration has two sites, the Mac and Daily-Server, and no Kali-Demo pane. Its
+# wide pane shows the sequence diagram, drawn as the run goes: a pane that runs a program
+# has nothing typed into it. For that layout, replace the Kali-Demo pane above with
+#   Diagram: {program: "demo/director diagram --tui --no-log"}
+# and set   bottom: Diagram
+
 # Values the stage files use as {{name}}.
 vars:
   repo: https://github.com/teddynyambe

@@ -1,13 +1,13 @@
 title: "Phase 3: federation - signed SBOMs arrive without being asked for, and the graph viewer"
 steps:
-  - desc: "Nobody requested anything. Each daemon asked its new peers for the components its build depends on, over mutual TLS, and checked the signature on each SBOM. The versions that were blank are filled in"
-    together:
-      - {pane: Mac, run: "clear && smg federate status", expect: "bash +fresh[\\s\\S]*telematics-agent +fresh"}
-      - {pane: Kali-Demo, run: "clear && smg federate status", expect: "bash +fresh[\\s\\S]*python3-can +fresh"}
+  - desc: "Nobody requested anything. The Mac's daemon asked its new peer for the components its build depends on, over mutual TLS, and checked the signature on each SBOM. The versions that were blank are filled in"
+    pane: Mac
+    run: "clear && smg federate status"
+    expect: "bash +fresh[\\s\\S]*openssl +fresh"
     retry: {every: 5, times: 18}
     hold: 6
   - desc: "Open the Mac's graph viewer"
     pane: Mac
     run: "smg ui"
     hold: 1
-  - pause: "In the browser: search for ota-agent. Solid edges lead to bash and openssl (built at Daily-Server) and to telematics-agent (built at Kali), and on to libj1939dec"
+  - pause: "In the browser: search for ota-agent. Solid edges lead to bash and openssl, built at Daily-Server, each with the version its signed SBOM reported"

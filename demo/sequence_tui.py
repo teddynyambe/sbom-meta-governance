@@ -18,7 +18,6 @@ CHIP = {"CREATED": "green", "STARTED": "green", "ISSUED": "green", "JOINED": "gr
         "REFUSED": "red", "REVOKED": "red", "TOKEN": "yellow", "CSR": "yellow",
         "CONNECTED": "cyan", "DIRECTORY": "cyan", "ROOT": "cyan"}
 BY_SITE = ("CSR", "ISSUED", "REFUSED", "JOINED")      # log words whose line names the site
-ORDER = ("K", "M", "D", "CA")
 CHIP_COLS = 18                                        # room right of the authority's lifeline
 HEAD_ROWS = 4                                         # title line + lifeline heads
 LOG_ROWS = 7
@@ -48,18 +47,24 @@ class Canvas:
                 cells[x + i] = (ch, style)
 
 
-def positions(width: int) -> dict[str, int]:
-    left, right = 10, width - CHIP_COLS - 2
-    span = (right - left) / 3
-    return {key: int(left + i * span) for i, key in enumerate(ORDER)}
+def lanes(data: dict) -> list[str]:
+    """The lifelines that have a lane of their own, left to right; the last is the authority."""
+    return [key for key, life in data["lifelines"].items() if not life.get("temporary")]
+
+
+def positions(order: list[str], width: int) -> dict[str, int]:
+    left, right = 14, width - CHIP_COLS - 2
+    span = (right - left) / max(len(order) - 1, 1)
+    return {key: int(left + i * span) for i, key in enumerate(order)}
 
 
 def build(data: dict, width: int):
     """Lay the diagram out for this width. Returns the canvas, the steps [(id, label)], each
     step's elements [{kind, line, lo, hi, right, chips}], the log chips
     [(row, x, word, site, nth)] and the lifeline positions."""
-    xs = positions(width)
-    xs["GH"] = xs["CA"]               # GitHub has the fourth lane until its last message
+    order = lanes(data)
+    xs = positions(order, width)
+    xs["GH"] = xs["CA"]               # GitHub has the last lane until its last message
     flat = [step for phase in data["phases"] for step in phase["steps"]]
     uses = lambda step, key: any(key in (row.get("m") or row.get("r") or [])[:2] for row in step["rows"])
     github_last = max([i for i, step in enumerate(flat) if uses(step, "GH")], default=-1)
@@ -71,7 +76,7 @@ def build(data: dict, width: int):
 
     def lifelines(r: int) -> None:
         step = canvas.group[r][0]
-        for key in ORDER[:3]:
+        for key in order[:-1]:
             canvas.put(r, xs[key], "│", "life")
         if step <= github_last or step >= authority_first:      # between the two the lane is empty
             canvas.put(r, xs["CA"], "│", "life")
@@ -148,11 +153,11 @@ def lit(chips, log: list[str]) -> set[int]:
     return on
 
 
-def run(data: dict, now) -> None:
-    curses.wrapper(lambda screen: _main(screen, data, now))
+def run(data: dict, now, show_log: bool = True) -> None:
+    curses.wrapper(lambda screen: _main(screen, data, now, show_log))
 
 
-def _main(screen, data: dict, now) -> None:
+def _main(screen, data: dict, now, show_log: bool = True) -> None:
     curses.curs_set(0)
     curses.use_default_colors()
     pairs = {"blue": curses.COLOR_BLUE, "green": curses.COLOR_GREEN, "red": curses.COLOR_RED,
@@ -172,7 +177,7 @@ def _main(screen, data: dict, now) -> None:
     # What is drawn: every step before `current`, and the first `shown` elements of `current`.
     # `began` is when the next element started to appear (None: it has not started).
     current, shown, began, ready_at = -1, 0, None, 0.0
-    everything, follow, show_log = False, True, True
+    everything, follow = False, True
     top, pinned = 0, True
     state, seen, polled = {"log": []}, None, 0.0
 
@@ -242,10 +247,10 @@ def _main(screen, data: dict, now) -> None:
             put(screen, 0, width - len(keys) - 1, keys, curses.A_DIM)
         github = not everything and current <= xs["github_last"]      # whose lane the fourth one is now
         empty = not everything and not github and current < xs["authority_first"]   # no authority yet
-        for key in ORDER[:3] + (("GH",) if github else () if empty else ("CA",)):
+        for key in lanes(data)[:-1] + (["GH"] if github else [] if empty else ["CA"]):
             life = data["lifelines"][key]
             for r, text, attr in ((1, f" {life['name']} ", curses.A_BOLD | curses.A_REVERSE),
-                                  (2, life["type"][:26], curses.A_DIM)):
+                                  (2, life["type"][:30], curses.A_DIM)):
                 put(screen, r, max(0, min(xs[key] - len(text) // 2, width - 1 - len(text))), text, attr)
         put(screen, 3, 0, "─" * (width - 1), curses.A_DIM)
 

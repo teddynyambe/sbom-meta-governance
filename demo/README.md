@@ -60,49 +60,70 @@ Stages 6, 7 and 9 rebuild bash with bitbake, which takes a few minutes each.
 
 ## The short demonstration (about five minutes)
 
-Four phases in [stages/short/](stages/short/), for a live presentation. Each can be run by
+Four phases in [stages/short/](stages/short/), for a live presentation. It has two sites
+only, to keep it short and easy to explain: the Mac (the consumer) and Daily-Server (the
+producer, and host of the authority). Kali-Demo takes no part. Each phase can be run by
 itself, or all of them one after another.
 
-| Phase | What it shows | Commands take |
-|---|---|---|
-| `s1-install` | clone and install on all three sites with one command; `smg init` with each site's adapters; the daemons start watching | about 55 s |
-| `s2-trust` | the authority and its fingerprint; one-time tokens; **a join without a valid token is refused**; three sites join; peers come from the directory | about 80 s |
-| `s3-federation` | signed SBOMs arrived without being asked for; the Mac's graph viewer (pause) | about 10 s |
-| `s4-vulnerable-upgrade` | the supplier builds bash 5.1; the offer carries CVE-2022-3715; Kali adopts on the command line, the Mac declines in the viewer (pause) | about 85 s |
+| Phase | What it shows |
+|---|---|
+| `s1-install` | clone and install on both sites with one command; `smg init` with each site's adapter; the daemons start watching |
+| `s2-trust` | the authority and its fingerprint; one-time tokens; **the Mac's join without a valid token is refused**; both sites join; each learns its peer from the directory |
+| `s3-federation` | signed SBOMs arrived without being asked for; the Mac's graph viewer (pause) |
+| `s4-vulnerable-upgrade` | the supplier builds bash 5.1; the offer carries CVE-2022-3715; the Mac declines in the viewer (pause); the decision is on record |
 
 ```bash
-demo/director prepare            # off camera, about two minutes: wipe every site, put back what is not shown
+demo/director prepare            # off camera, about two minutes: wipe both sites, put back what is not shown
 demo/director run short          # every phase in turn; Enter runs the next step
 demo/director run short --auto   # without stopping, except at the two browser pauses
 demo/director run s2             # one phase by itself
 ```
 
-A sequence diagram of the short track (SysML v1 / UML notation: one lifeline per site and
-one for the authority, solid arrows for requests, dashed for replies) opens in the browser,
-to put beside the tmux window:
+### The layout, with the sequence diagram
 
-```bash
-demo/director diagram            # http://127.0.0.1:8760/, in a third terminal; Ctrl-C stops it
-demo/director diagram --tui      # the same diagram drawn in the terminal, e.g. in a tmux pane
+The short demonstration's wide bottom pane shows a sequence diagram, not a site. In
+`hosts.yaml`:
+
+```yaml
+panes:
+  Mac: {}
+  Daily-Server: {ssh: build-server}
+  CA-Log: {ssh: build-server}
+  Diagram: {program: "demo/director diagram --tui --no-log"}
+top: [Mac, Daily-Server, CA-Log]
+bottom: Diagram
 ```
 
-Requests are blue solid arrows, replies green dashed ones, a refusal is red. Both views read
-the same data, [sequence.json](sequence.json).
+A pane with `program:` runs that command; nothing is typed into it. After changing the
+panes, run `demo/director close` and `demo/director layout`.
 
-It follows the director: the step being run is highlighted and the steps still to come are
-faded. The authority's log is shown live in a corner, and each log word in the diagram (CSR,
-ISSUED, ...) lights up when its line appears in the CA-Log pane. The messages between sites
-(phase 3 and 4) are shown with their step; they do not pass the authority, so its log does
-not see them. Arrow keys step by hand, `a` shows everything, `f` follows the director again,
-`l` hides the log.
+The diagram (SysML v1 / UML notation) starts empty and grows with the run. A step's heading
+appears when the director reaches it. When its command runs, each arrow travels from the
+sender's lifeline to the receiver's: blue and solid for a request, green and dashed for a
+reply, red for a refusal. The lanes are Mac, Daily-Server and Authority; during the download
+step the last lane is GitHub, whose lifeline then ends. An arrow that the authority logs
+(CSR, ISSUED, ...) waits for its line in the CA-Log pane, so it moves when the message is
+really received. The messages between the two sites in phases 3 and 4 do not pass the
+authority, so they are drawn when their step runs.
 
-`prepare` leaves the Yocto build at bash 5.2.21, the demo applications built and installed
-on the Mac and Kali, the tunnels open, and the CA-Log pane waiting for the authority. The
-short phases have no undo: run `prepare` to start again. `run short` continues from the first
+The same diagram can run outside tmux:
+
+```bash
+demo/director diagram --tui      # in any terminal; keys: down/up step by hand, a all, f follow, l log, q quit
+demo/director diagram            # in the browser, http://127.0.0.1:8760/ (shows every step, the later ones faded)
+```
+
+Both views read [sequence.json](sequence.json). Its steps must stay in the order of the
+stage files.
+
+`prepare` leaves the Yocto build at bash 5.2.21, the demo application built and installed
+on the Mac, the tunnels open, and the CA-Log pane waiting for the authority. The short
+phases have no undo: run `prepare` to start again. `run short` continues from the first
 phase that has not passed, so a run that stopped can be picked up.
 
-The commands take about 3 min 50 s at the default pace. `--type-delay 0 --hold-scale 0.5`
-shortens that the most.
+`--type-delay 0 --hold-scale 0.5` shortens a run the most.
+
+The full track (stages 01 to 09) still has three sites and needs a `Kali-Demo` pane as the bottom pane.
 
 `demo/director layout` runs the preflight check (`00a-check`) itself.
 

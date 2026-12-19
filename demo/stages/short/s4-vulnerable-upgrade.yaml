@@ -1,4 +1,4 @@
-title: "Phase 4: a vulnerable upgrade - the supplier builds bash 5.1, the offer carries CVE-2022-3715, and each site decides"
+title: "Phase 4: a vulnerable upgrade - the supplier builds bash 5.1, the offer carries CVE-2022-3715, and the consumer decides"
 steps:
   - desc: "The platform supplier moves bash to release 5.1: one line in the Yocto configuration, then bitbake. Nothing is told to smg. Yocto's own cve-check warns that CVE-2022-3715 is unpatched in this release"
     pane: Daily-Server
@@ -6,20 +6,15 @@ steps:
     expect: "all succeeded|didn't need to be rerun"
     timeout: 2400
     hold: 3
-  - desc: "Both consumers are offered bash 5.1, and the offer carries the vulnerability the supplier's build reported. Their software has not changed: they still depend on 5.2.21, and a person decides"
-    together:
-      - {pane: Mac, run: "clear && smg offers", expect: "builds bash 5\\.1;[\\s\\S]*CVE-2022-3715"}
-      - {pane: Kali-Demo, run: "clear && smg offers", expect: "builds bash 5\\.1;[\\s\\S]*CVE-2022-3715"}
+  - desc: "The Mac is offered bash 5.1, and the offer carries the vulnerability the supplier's build reported. Its software has not changed: it still depends on 5.2.21, and a person decides"
+    pane: Mac
+    run: "clear && smg offers"
+    expect: "builds bash 5\\.1;[\\s\\S]*CVE-2022-3715"
     retry: {every: 5, times: 24}
     hold: 6
-  - desc: "Kali adopts it on the command line: its own decision, and only now does its component depend on bash 5.1"
-    pane: Kali-Demo
-    run: "clear && smg adopt bash && smg show bash"
-    expect: "Adopted bash 5\\.1[\\s\\S]*in use +5\\.1"
-    hold: 4
   - pause: "The Mac decides in the graph viewer. Search for bash: the offered node bash 5.1 is joined to a red diamond, CVE-2022-3715 high 7.8. In the Decisions panel press Decline and give the reason (this bash would run our update hooks). The declined branch leaves the picture; the decision stays in the panel"
-  - desc: "Two sites, one offer, two recorded decisions. The Mac still depends on bash 5.2.21, with its refusal on record with reason and time; Kali depends on 5.1, knowingly"
-    together:
-      - {pane: Mac, run: "clear && smg offers && smg show bash", expect: "(?=[\\s\\S]*declined 20)(?=[\\s\\S]*in use +5\\.2\\.21)"}
-      - {pane: Kali-Demo, run: "clear && smg show bash", expect: "in use +5\\.1"}
+  - desc: "The decision is on record with its reason and time, and the Mac still depends on bash 5.2.21. The supplier's change reached the consumer as an offer, never as a silent upgrade"
+    pane: Mac
+    run: "clear && smg offers && smg show bash"
+    expect: "(?=[\\s\\S]*declined 20)(?=[\\s\\S]*in use +5\\.2\\.21)"
     hold: 8
