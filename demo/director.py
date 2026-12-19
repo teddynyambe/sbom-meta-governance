@@ -2,6 +2,8 @@
 
     demo/director layout                 create the tmux session with one named pane per site
     demo/director check                  can every pane be reached, and is it at a prompt?
+    demo/director fit                    make the session fill the window that watches it (prepare,
+                                         run and connect do this themselves)
     demo/director list                   the stage files
     demo/director status                 which stages have passed, and the next command
     demo/director run 01                 run a stage step by step (Enter runs the next step)
@@ -440,6 +442,7 @@ def reconnect(hosts: dict, found: dict, values: dict, fresh: bool = False) -> bo
 
 def cmd_connect(args, hosts) -> None:
     found = session_panes(hosts)
+    fit(hosts)
     if not reconnect(hosts, found, load_vars(hosts), fresh=args.fresh):
         raise Stop("Not every pane could be reconnected.")
     print("Continue where you were: demo/director status")
@@ -455,6 +458,35 @@ def style_borders(session: str) -> None:
     tmux("set-option", "-w", "-t", session, "pane-active-border-style", "fg=colour226")
     tmux("set-option", "-w", "-t", session, "pane-border-format",
          "#[fg=colour16,bg=#{@color},bold]  #{@name}  #[default]")
+
+
+def fit(hosts) -> None:
+    """Make the session as large as the window that watches it (the largest attached client),
+    and give the panes their shares again. Without a watching window nothing changes."""
+    session = hosts.get("session", "smg-demo")
+    out = tmux("list-clients", "-t", session, "-F", "#{client_width} #{client_height} #{client_control_mode}", check=False)
+    sizes = [(int(w), int(h)) for w, h, control in (line.split() for line in out.splitlines()) if control == "0"]
+    if not sizes:
+        return
+    width, height = max(sizes)
+    tmux("set-option", "-w", "-t", session, "window-size", "manual", check=False)
+    tmux("resize-window", "-t", session, "-x", str(width), "-y", str(height), check=False)
+    found = panes(session)
+    top = hosts.get("top", list(hosts["panes"])[:-1])
+    bottom = hosts.get("bottom", list(hosts["panes"])[-1])
+    share = str(hosts.get("bottom_height", "45%"))
+    rows = int(height * float(share.rstrip("%")) / 100) if share.endswith("%") else int(share)
+    if bottom in found:
+        tmux("resize-pane", "-t", found[bottom], "-y", str(rows), check=False)
+    for name in top[:-1]:
+        if name in found:
+            tmux("resize-pane", "-t", found[name], "-x", str(width // len(top)), check=False)
+
+
+def cmd_fit(args, hosts) -> None:
+    fit(hosts)
+    session = hosts.get("session", "smg-demo")
+    print(tmux("list-panes", "-s", "-t", session, "-F", "  #{@name}: #{pane_width} x #{pane_height}", check=False).rstrip())
 
 
 def cmd_layout(args, hosts) -> None:
@@ -819,6 +851,7 @@ def prepare(found: dict, values: dict, args) -> None:
 
 def cmd_prepare(args, hosts) -> None:
     found = session_panes(hosts)
+    fit(hosts)
     stage = yaml.safe_load(stage_file("p0").read_text())
     print("\n" + stage.get("confirm", ""))
     if input("Type yes to continue: ").strip().lower() != "yes":
@@ -849,6 +882,7 @@ def run_short(args, hosts, found) -> None:
 
 def cmd_run(args, hosts) -> None:
     found = session_panes(hosts)
+    fit(hosts)
     if args.stage == "short":
         return run_short(args, hosts, found)
     path, start = stage_file(args.stage), args.start
@@ -1048,6 +1082,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("layout").set_defaults(func=cmd_layout)
     sub.add_parser("check").set_defaults(func=cmd_check)
+    sub.add_parser("fit").set_defaults(func=cmd_fit)
     sub.add_parser("list").set_defaults(func=cmd_list)
     sub.add_parser("status").set_defaults(func=cmd_status)
     sub.add_parser("vars").set_defaults(func=cmd_vars)

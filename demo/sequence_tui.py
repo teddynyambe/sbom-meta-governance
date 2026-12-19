@@ -64,11 +64,13 @@ def build(data: dict, width: int):
     [(row, x, word, site, nth)] and the lifeline positions."""
     order = lanes(data)
     xs = positions(order, width)
-    xs["GH"] = xs["CA"]               # GitHub has the last lane until its last message
+    guests = [key for key, life in data["lifelines"].items() if life.get("temporary")]
+    for key in guests:                # a temporary lifeline has the last lane until its last message
+        xs[key] = xs[order[-1]]
     flat = [step for phase in data["phases"] for step in phase["steps"]]
     uses = lambda step, key: any(key in (row.get("m") or row.get("r") or [])[:2] for row in step["rows"])
-    github_last = max([i for i, step in enumerate(flat) if uses(step, "GH")], default=-1)
-    authority_first = min([i for i, step in enumerate(flat) if uses(step, "CA")], default=0)
+    github_last = max([i for i, step in enumerate(flat) if any(uses(step, key) for key in guests)], default=-1)
+    authority_first = min([i for i, step in enumerate(flat) if uses(step, order[-1])], default=0) if guests else 0
     sites = {key: life["site"] for key, life in data["lifelines"].items()}
     canvas, steps, elements, chips, counted = Canvas(width), [], [], [], {}
     chip_x = xs["CA"] + 2
@@ -79,7 +81,7 @@ def build(data: dict, width: int):
         for key in order[:-1]:
             canvas.put(r, xs[key], "│", "life")
         if step <= github_last or step >= authority_first:      # between the two the lane is empty
-            canvas.put(r, xs["CA"], "│", "life")
+            canvas.put(r, xs[order[-1]], "│", "life")
 
     for phase in data["phases"]:
         r = canvas.row(len(steps), FRAME)
@@ -130,12 +132,12 @@ def build(data: dict, width: int):
             r = canvas.row(number, SPACER)
             lifelines(r)
             if number == github_last:                           # the end of GitHub's lifeline
-                canvas.put(r, xs["GH"], "╳", "life")
+                canvas.put(r, xs[order[-1]], "╳", "life")
             elements.append(mine)
             steps.append((f"{phase['id']}/{index + 1}",
                           f"{phase['title']} · {index + 1}/{len(phase['steps'])} {step['title']}"))
         lifelines(canvas.row(len(steps) - 1, SPACER))
-    xs["github_last"], xs["authority_first"] = github_last, authority_first
+    xs["github_last"], xs["authority_first"], xs["guest"] = github_last, authority_first, (guests or [""])[0]
     return canvas, steps, elements, chips, xs
 
 
@@ -245,9 +247,9 @@ def _main(screen, data: dict, now, show_log: bool = True) -> None:
         put(screen, 0, 0, head[: width - 1], curses.A_BOLD)
         if len(head) + len(keys) < width:
             put(screen, 0, width - len(keys) - 1, keys, curses.A_DIM)
-        github = not everything and current <= xs["github_last"]      # whose lane the fourth one is now
+        github = not everything and xs["github_last"] >= 0 and current <= xs["github_last"]   # whose lane the last one is now
         empty = not everything and not github and current < xs["authority_first"]   # no authority yet
-        for key in lanes(data)[:-1] + (["GH"] if github else [] if empty else ["CA"]):
+        for key in lanes(data)[:-1] + ([xs["guest"]] if github else [] if empty else lanes(data)[-1:]):
             life = data["lifelines"][key]
             for r, text, attr in ((1, f" {life['name']} ", curses.A_BOLD | curses.A_REVERSE),
                                   (2, life["type"][:30], curses.A_DIM)):

@@ -143,8 +143,8 @@ on your screen: it prints, in green, what the next step is for.
 
 The top row of the window has three panes: Mac, Daily-Server and CA-Log. The wide pane below
 them shows a sequence diagram that draws itself as the run goes (`demo/hosts.example.yaml`
-shows how to set this pane up). Its lanes are Mac, Daily-Server and Authority. During the
-download step the last lane is GitHub. A step's heading appears when the director reaches
+shows how to set this pane up). Its four lanes are GitHub, Mac, Daily-Server and
+Authority. A step's heading appears when the director reaches
 that step. Each arrow travels from the sender's lane to the receiver's when its command
 runs. Arrows to and from the authority move when the matching line appears in the
 authority's log. Nothing is typed into this pane.
@@ -190,8 +190,8 @@ git clone -q https://github.com/teddynyambe/sbom-meta-governance.git && cd sbom-
 | `make ui` (the `ui` after `install`) | Adds the graph viewer, a plug-in from a second repository. |
 | `export PATH=...` | Lets this shell find `smg` without typing its full path. |
 
-Look at: both panes end with `Graph viewer installed`. In the diagram, the last lane is
-GitHub for this step: a `git clone` arrow leaves each site and the source code comes back.
+Look at: both panes end with `Graph viewer installed`. In the diagram, a `git clone`
+arrow goes from each site to the GitHub lane and the source code comes back.
 
 > **Say:** "The same command on both sites. It downloads the utility from GitHub and
 > installs one program, smg. There is no server edition and no central database: every

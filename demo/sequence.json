@@ -1,10 +1,10 @@
 {
  "title": "Short demonstration",
  "lifelines": {
+  "GH": {"name": "GitHub", "type": "source repository", "site": ""},
   "M": {"name": "Mac", "type": "fleet integrator (consumer)", "site": "mac"},
   "D": {"name": "Daily-Server", "type": "platform supplier (producer)", "site": "daily-server"},
-  "CA": {"name": "Authority", "type": "certificate authority", "site": ""},
-  "GH": {"name": "GitHub", "type": "source repository", "site": "", "temporary": true}
+  "CA": {"name": "Authority", "type": "certificate authority", "site": ""}
  },
  "phases": [
   {"id": "s1-install", "title": "Phase 1: install", "steps": [

@@ -95,14 +95,15 @@ bottom: SysML Sequence Diagram
 bottom_height: 54%          # the bottom pane's share of the window; 45% without this line
 ```
 
-A pane with `program:` runs that command; nothing is typed into it. After changing the
+A pane with `program:` runs that command; nothing is typed into it. The session resizes itself
+to fill the window that watches it whenever `prepare`, `run` or `connect` starts;
+`demo/director fit` does only that. After changing the
 panes, run `demo/director close` and `demo/director layout`.
 
 The diagram (SysML v1 / UML notation) starts empty and grows with the run. A step's heading
 appears when the director reaches it. When its command runs, each arrow travels from the
 sender's lifeline to the receiver's: blue and solid for a request, green and dashed for a
-reply, red for a refusal. The lanes are Mac, Daily-Server and Authority; during the download
-step the last lane is GitHub, whose lifeline then ends. An arrow that the authority logs
+reply, red for a refusal. The four lanes are GitHub, Mac, Daily-Server and Authority. An arrow that the authority logs
 (CSR, ISSUED, ...) waits for its line in the CA-Log pane, so it moves when the message is
 really received. The messages between the two sites in phases 3 and 4 do not pass the
 authority, so they are drawn when their step runs.
